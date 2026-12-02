@@ -44,8 +44,15 @@ PrecacheSounds <-
 	"lembas/char/barrow_wight_spawn_02",
 	"lembas/char/barrow_wight_spawn_03",
 ]
-foreach (snd in PrecacheSounds)
-    PrecacheSound(snd + ".mp3")
+// Every NPC is spawned by a template and runs this whole file again: precache once per map
+// (the root table lives until the map changes). Measured 28/11/2026: SpawnFodder 2.5-3.9 ms
+// for 2-3 spawns on Z.ESCAPE.
+local precache_once = !("LOTR_PRECACHED_ARCHER" in getroottable());
+if (precache_once) {
+	::LOTR_PRECACHED_ARCHER <- true;
+	foreach (snd in PrecacheSounds)
+		PrecacheSound(snd + ".mp3")
+}
 
 function PrecacheParticle(name)
 {
@@ -59,8 +66,18 @@ PrecacheParticles <-
     "barrows_soul_core" // death particle
 
 ]
-foreach (particle in PrecacheParticles)
-    PrecacheParticle(particle)
+if (precache_once) {
+	foreach (particle in PrecacheParticles)
+		PrecacheParticle(particle)
+}
+
+// MonsterLookat is re-queued for each step of an attack: one call per tick (66.67 tick = 0.015 s)
+// instead of every 0.01 s, which queued up to 221 events per attack and ran some ticks twice.
+LOOKAT_STEP <- 0.015;
+
+// DebugDraw* calls are commented out: on a dedicated server each one prints
+// "UTIL_GetListenServerHost() called from a dedicated server" (MAPS TEST 01/12/2026:
+// ~47,000 console lines in 70 s with ~20 NPCs) and draws nothing.
 
 // handles
 MODEL <- null;
@@ -193,7 +210,7 @@ function OnPostSpawn(){
 		local scope = baseent.GetScriptScope()
 
 		if(active){
-			DebugDrawCircle(checkpos, Vector(255, 0, 0), 100, damage_range, true, 0.1);
+			// DebugDrawCircle(checkpos, Vector(255, 0, 0), 100, damage_range, true, 0.1);
 		}
 
 		// When not active (and not dead) every entity of this loop is skipped with "continue":
@@ -207,7 +224,7 @@ function OnPostSpawn(){
 				if(h.GetTeam()!=3) continue;    //<---- ignore players by team, if you want
 				if(h in touchers) continue;    //touching player is in damage-cooldown, ignore for now
 
-				DebugDrawCircle(checkpos, Vector(255, 0, 0), 100, damage_range, true, 0.1);
+				// DebugDrawCircle(checkpos, Vector(255, 0, 0), 100, damage_range, true, 0.1);
 				touchers[h] <- h;
 				EntFireByHandle(self,"CallScriptFunction","ClearCD",damage_cooldown,h,null);
 				h.TakeDamageEx(self, self, self, Vector(0, 0, 0), h.GetOrigin(), damage, 8)
@@ -230,7 +247,7 @@ function OnPostSpawn(){
 			if(j.GetTeam()!=3) continue;    //<---- ignore players by team, if you want
 			if(j in touchers2) continue;    //touching player is in damage-cooldown, ignore for now
 
-			DebugDrawCircle(checktouch, Vector(255, 0, 0), 100, 32, true, 0.1);
+			// DebugDrawCircle(checktouch, Vector(255, 0, 0), 100, 32, true, 0.1);
 			touchers2[j] <- j;
 			EntFireByHandle(self,"CallScriptFunction","ClearCD2",damage_cooldown,j,null);
 			j.TakeDamageEx(self, self, self, Vector(0, 0, 0), j.GetOrigin(), 30, 8)
@@ -470,7 +487,7 @@ function FireHoming(){
 		ANIMATION <- "bow_aim";
 	}
 
-	for(local i =0.0; i <= 1.5; i += 0.01){
+	for(local i =0.0; i <= 1.5; i += LOOKAT_STEP){
 		EntFireByHandle(self,"CallScriptFunction","MonsterLookat",i,null,null);
 	}
 
@@ -486,7 +503,7 @@ function FireHomingFast(){
 		ANIMATION <- "bow_aim_fast";
 	}
 
-	for(local i =0.0; i <= 0.4; i += 0.01){
+	for(local i =0.0; i <= 0.4; i += LOOKAT_STEP){
 		EntFireByHandle(self,"CallScriptFunction","MonsterLookat",i,null,null);
 	}
 
@@ -945,17 +962,17 @@ function ShootMissile(target){
 	if(initial_trace.hit){
 		if (initial_trace.enthit.IsValid() && initial_trace.enthit.IsPlayer() && initial_trace.enthit.GetTeam() == 3){ // If we hit something thats a human
 			printl("we found something")
-			DebugDrawLine(initial_trace.startpos, initial_trace.endpos, 0, 0, 0, false, 0.1); //Draw a black line from the player's gun to where the grapple hit
+			// DebugDrawLine(initial_trace.startpos, initial_trace.endpos, 0, 0, 0, false, 0.1); //Draw a black line from the player's gun to where the grapple hit
 
 			initial_trace.enthit.TakeDamageEx(self, null, null, Vector(0, 0, 0), initial_trace.enthit.GetOrigin(), 60, 8)
 
 		} else {
 			printl("Hit a wall maybe")
-			DebugDrawLine(initial_trace.startpos, initial_trace.endpos, 255, 0, 0, false, 0.1); //Draw a red line from the player's gun to where the grapple ended
+			// DebugDrawLine(initial_trace.startpos, initial_trace.endpos, 255, 0, 0, false, 0.1); //Draw a red line from the player's gun to where the grapple ended
 		}
 	} else {
 		printl("nothing found")
-		DebugDrawLine(initial_trace.startpos, initial_trace.endpos, 255, 0, 0, false, 0.1); //Draw a red line from the player's gun to where the grapple ended
+		// DebugDrawLine(initial_trace.startpos, initial_trace.endpos, 255, 0, 0, false, 0.1); //Draw a red line from the player's gun to where the grapple ended
 	}
 	
 	particle.ValidateScriptScope();

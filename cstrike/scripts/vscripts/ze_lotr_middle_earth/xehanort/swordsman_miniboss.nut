@@ -44,8 +44,15 @@ PrecacheSounds <-
 	"lembas/char/barrow_wight_spawn_02",
 	"lembas/char/barrow_wight_spawn_03",
 ]
-foreach (snd in PrecacheSounds)
-    PrecacheSound(snd + ".mp3")
+// Every NPC is spawned by a template and runs this whole file again: precache once per map
+// (the root table lives until the map changes). Measured 28/11/2026: SpawnFodder 2.5-3.9 ms
+// for 2-3 spawns on Z.ESCAPE.
+local precache_once = !("LOTR_PRECACHED_SWORDSMAN_MINIBOSS" in getroottable());
+if (precache_once) {
+	::LOTR_PRECACHED_SWORDSMAN_MINIBOSS <- true;
+	foreach (snd in PrecacheSounds)
+		PrecacheSound(snd + ".mp3")
+}
 
 function PrecacheParticle(name)
 {
@@ -59,8 +66,18 @@ PrecacheParticles <-
     "barrows_soul_core" // death particle
 
 ]
-foreach (particle in PrecacheParticles)
-    PrecacheParticle(particle)
+if (precache_once) {
+	foreach (particle in PrecacheParticles)
+		PrecacheParticle(particle)
+}
+
+// MonsterLookat is re-queued for each step of an attack: one call per tick (66.67 tick = 0.015 s)
+// instead of every 0.01 s, which queued up to 221 events per attack and ran some ticks twice.
+LOOKAT_STEP <- 0.015;
+
+// DebugDraw* calls are commented out: on a dedicated server each one prints
+// "UTIL_GetListenServerHost() called from a dedicated server" (MAPS TEST 01/12/2026:
+// ~47,000 console lines in 70 s with ~20 NPCs) and draws nothing.
 
 // handles
 MODEL <- null;
@@ -98,11 +115,9 @@ once_aggro <- false;
 once_wakeup <- false;
 
 ATTACKING <- false;
-NPCSPEED <- 10;
+NPCSPEED <- 100;
 
 ANIMATION <- null;
-
-run_behavior <- false;
 
 local ctcount = 0;
 maxhealth <- 0.0
@@ -121,7 +136,7 @@ function OnPostSpawn(){
 	HITBOX = MODEL.FirstMoveChild();
 
 	// printl("INITIAL HP "+HITBOX.GetHealth())
-	maxhealth = HITBOX.GetHealth()+(52*ctcount) // 300 starting hp + 200/per player
+	maxhealth = HITBOX.GetHealth()+(300*ctcount) // 300 starting hp + 300/per player
 
 	HITBOX.SetHealth(maxhealth)
 	// printl("RESCALED HP "+maxhealth)
@@ -132,41 +147,17 @@ function OnPostSpawn(){
 	self.SetSize(Vector(-16,-16,0), Vector(16,16,64)); // Custom bounding box
 	EntFireByHandle(self, "AddOutput", "movetype 3", FrameTime(), null, null); // Re-enable movement
 
-	switch (RandomInt(1, 7)) {
-		case 1:
-			EntFireByHandle(MODEL, "SetAnimation", "spawn_ground", 0, null, null);
-			break;
-		case 2:
-			EntFireByHandle(MODEL, "SetAnimation", "spawn_jump01", 0, null, null);
-			run_behavior = true
-			break;
-		case 3:
-			EntFireByHandle(MODEL, "SetAnimation", "spawn_jump02", 0, null, null);
-			run_behavior = true
-			break;
-		case 4:
-			EntFireByHandle(MODEL, "SetAnimation", "spawn_rise01", 0, null, null);
-			break;
-		case 5:
-			EntFireByHandle(MODEL, "SetAnimation", "spawn_rise02", 0, null, null);
-			break;
-		case 6:
-			EntFireByHandle(MODEL, "SetAnimation", "spawn_rise03", 0, null, null);
-			run_behavior = true
-			break;
-		default:
-			EntFireByHandle(MODEL, "SetAnimation", "spawn_rise04", 0, null, null);
-			break;
-	}
+	EntFireByHandle(MODEL, "SetAnimation", "spawn_wall", 0, null, null);
 
 	PrecacheSound("npc/fast_zombie/claw_strike1.wav");
 
 	EntFireByHandle(HITBOX,"Break","",120,null,null);
 
 	MODEL.ValidateScriptScope();
-    MODEL.GetScriptScope().damage <- 40;
+    MODEL.GetScriptScope().damage <- 50;
     MODEL.GetScriptScope().damage_range <- 32.00;
-    MODEL.GetScriptScope().damage_cooldown <- 0.7;
+	MODEL.GetScriptScope().offset <- 48.00;
+    MODEL.GetScriptScope().damage_cooldown <- 0.5;
     MODEL.GetScriptScope().touchers <- {};
 	MODEL.GetScriptScope().touchers2 <- {};
 	MODEL.GetScriptScope().active <- false;
@@ -184,14 +175,19 @@ function OnPostSpawn(){
         delete touchers2[activator];
     }
 
+	MODEL.GetScriptScope().SlowPlayer <- function(player,speed,TIME){
+		::NetProps.SetPropFloat(player, "m_flMaxspeed", speed)
+		EntFireByHandle(player , "RunScriptCode", "::NetProps.SetPropFloat(self, `m_flMaxspeed`, 260)", TIME, player, player)
+	}
+
     MODEL.GetScriptScope().ThinkHurt <- function(){
 		local origin = self.GetOrigin()
-		local checkpos = origin+Vector(0, 0, 24)+self.GetForwardVector()*48;
+		local checkpos = origin+Vector(0, 0, 32)+self.GetForwardVector()*offset;
 		local checktouch = origin+Vector(0, 0, 24)
 		local scope = baseent.GetScriptScope()
 
 		if(active){
-			DebugDrawCircle(checkpos, Vector(255, 0, 0), 100, damage_range, true, 0.1);
+			// DebugDrawCircle(checkpos, Vector(255, 0, 0), 100, damage_range, true, 0.1);
 		}
 
 		// When not active (and not dead) every entity of this loop is skipped with "continue":
@@ -205,8 +201,9 @@ function OnPostSpawn(){
 				if(h.GetTeam()!=3) continue;    //<---- ignore players by team, if you want
 				if(h in touchers) continue;    //touching player is in damage-cooldown, ignore for now
 
-				DebugDrawCircle(checkpos, Vector(255, 0, 0), 100, damage_range, true, 0.1);
+				// DebugDrawCircle(checkpos, Vector(255, 0, 0), 100, damage_range, true, 0.1);
 				touchers[h] <- h;
+				SlowPlayer(h, 100, damage_cooldown) // Slow player for a short time after hit
 				EntFireByHandle(self,"CallScriptFunction","ClearCD",damage_cooldown,h,null);
 				h.TakeDamageEx(self, self, self, Vector(0, 0, 0), h.GetOrigin(), damage, 8)
 
@@ -228,10 +225,10 @@ function OnPostSpawn(){
 			if(j.GetTeam()!=3) continue;    //<---- ignore players by team, if you want
 			if(j in touchers2) continue;    //touching player is in damage-cooldown, ignore for now
 
-			DebugDrawCircle(checktouch, Vector(255, 0, 0), 100, 32, true, 0.1);
+			// DebugDrawCircle(checktouch, Vector(255, 0, 0), 100, 32, true, 0.1);
 			touchers2[j] <- j;
 			EntFireByHandle(self,"CallScriptFunction","ClearCD2",damage_cooldown,j,null);
-			j.TakeDamageEx(self, self, self, Vector(0, 0, 0), j.GetOrigin(), 20, 8)
+			j.TakeDamageEx(self, self, self, Vector(0, 0, 0), j.GetOrigin(), 40, 8)
 		}
 
         return -1;
@@ -246,28 +243,25 @@ function Spawn(){
 	::NetProps.SetPropBool(self,"m_bForcePurgeFixedupStrings",true);
 	::NetProps.SetPropBool(MODEL,"m_bForcePurgeFixedupStrings",true);
 	::NetProps.SetPropBool(HITBOX,"m_bForcePurgeFixedupStrings",true);
-
-	switch (RandomInt(1, 3)) {
-		case 1:
-			PlaySoundPls(self,"lembas/char/undead_spawn_01")
-			break;
-		case 2:
-			PlaySoundPls(self,"lembas/char/undead_spawn_02")
-			break;
-		default:
-			PlaySoundPls(self,"lembas/char/undead_spawn_03")
-			break;
-	}
 	
 	switch (RandomInt(1, 3)) {
 		case 1:
-			MODEL.SetBodygroup(MODEL.FindBodygroupByName("Body"), 0)
+			PlaySoundPls(self,"lembas/char/barrow_wight_spawn_01")
 			break;
 		case 2:
-			MODEL.SetBodygroup(MODEL.FindBodygroupByName("Body"), 1)
+			PlaySoundPls(self,"lembas/char/barrow_wight_spawn_02")
 			break;
 		default:
-			MODEL.SetBodygroup(MODEL.FindBodygroupByName("Body"), 2)
+			PlaySoundPls(self,"lembas/char/barrow_wight_spawn_03")
+			break;
+	}
+
+	switch (RandomInt(1, 2)) {
+		case 1:
+			MODEL.SetBodygroup(MODEL.FindBodygroupByName("weapons"), 0)
+			break;
+		case 2:
+			MODEL.SetBodygroup(MODEL.FindBodygroupByName("weapons"), 1)
 			break;
 	}
 
@@ -297,7 +291,7 @@ function Hurt(){
 			hpbar.append("▯");
 		}
 			
-		ClientPrint(activator, 4, "Barrow Wight Fodder\n"+hpbar[0]+hpbar[1]+hpbar[2]+hpbar[3]+hpbar[4]+hpbar[5]+hpbar[6]+hpbar[7]+hpbar[8]+hpbar[9]+hpbar[10]+hpbar[11]+hpbar[12]+hpbar[13]+hpbar[14]+hpbar[15]+"\n"+health+"/"+maxhealth)
+		ClientPrint(activator, 4, "Barrow Wight Knight\n"+hpbar[0]+hpbar[1]+hpbar[2]+hpbar[3]+hpbar[4]+hpbar[5]+hpbar[6]+hpbar[7]+hpbar[8]+hpbar[9]+hpbar[10]+hpbar[11]+hpbar[12]+hpbar[13]+hpbar[14]+hpbar[15]+"\n"+health+"/"+maxhealth)
 	}
 }
 
@@ -308,15 +302,12 @@ function Death(){
 
 	EntFire("combat_math", "Add", "1", 0, null)
 
-	switch (RandomInt(1, 3)) {
+	switch (RandomInt(1, 2)) {
 		case 1:
 			EntFireByHandle(MODEL, "SetAnimation", "death_back", 0.05, null, null);
 			break;
 		case 2:
 			EntFireByHandle(MODEL, "SetAnimation", "death_front", 0.05, null, null);
-			break;
-		default:
-			EntFireByHandle(MODEL, "SetAnimation", "death_run", 0.05, null, null);
 			break;
 	}
 
@@ -361,18 +352,10 @@ function Think(){
 		NPCSPEED *= 1.05
 	}
 
-	if(run_behavior){
-		if(NPCSPEED <= 25){
-			NPCSPEED = 25
-		} else if (NPCSPEED >= 145){
-			NPCSPEED = 145
-		}
-	} else {
-		if(NPCSPEED <= 25){
-			NPCSPEED = 25
-		} else if (NPCSPEED >= 60){
-			NPCSPEED = 60
-		}
+	if(NPCSPEED <= 25){
+		NPCSPEED = 25
+	} else if (NPCSPEED >= 175){
+		NPCSPEED = 175
 	}
 
 	if (ATTACKING) return;
@@ -446,48 +429,99 @@ function Attack(){
 			break;
 	}
 
-	switch (RandomInt(1,3)) {
+	EntFireByHandle(MODEL, "RunScriptCode", "damage=80", 0, null, null)	
+	EntFireByHandle(MODEL, "RunScriptCode", "damage_range=32", 0, null, null)	
+	EntFireByHandle(MODEL, "RunScriptCode", "offset=48", 0, null, null)	
+
+	switch (RandomInt(1,5)) {
 		case 1:
 			EntFireByHandle(MODEL, "SetAnimation", "attack01", 0, null, null);
 
-			for(local i =0.0; i <= 2.2; i += 0.01){
+			for(local i =0.0; i <= 2.2; i += LOOKAT_STEP){
 				EntFireByHandle(self,"CallScriptFunction","MonsterLookat",i,null,null);
 			}
-			EntFireByHandle(MODEL, "RunScriptCode", "active=true", 0.50, null, null)		
-			EntFireByHandle(self, "RunScriptCode", "MoveToEnemyForce(250, 250, 0)", 0.5, null, null);
-			EntFireByHandle(MODEL, "RunScriptCode", "active=false", 0.66, null, null)
 
-			EntFireByHandle(MODEL, "RunScriptCode", "active=true", 1.48, null, null)	
-			EntFireByHandle(self, "RunScriptCode", "MoveToEnemyForce(500, 500, 0)", 1.5, null, null);	
-			EntFireByHandle(MODEL, "RunScriptCode", "active=false", 1.65, null, null)
+			EntFireByHandle(MODEL, "RunScriptCode", "active=true", 0.45, null, null)		
+			for(local ii =0.40; ii <= 0.75; ii += 0.01){
+				EntFireByHandle(self, "RunScriptCode", "MoveToEnemyForce(150, 150, 0)", ii, null, null);
+			}
+			EntFireByHandle(MODEL, "RunScriptCode", "active=false", 0.75, null, null)
 
-			EntFireByHandle(self, "CallScriptFunction", "AttackingOff", 2.3, null, null);
+
+			EntFireByHandle(self, "CallScriptFunction", "AttackingOff", 1.5, null, null);
 			break;
 		case 2:
 			EntFireByHandle(MODEL, "SetAnimation", "attack02", 0, null, null);
 
-			for(local i =0.0; i <= 1.2; i += 0.01){
+			for(local i =0.0; i <= 1.1; i += LOOKAT_STEP){
 				EntFireByHandle(self,"CallScriptFunction","MonsterLookat",i,null,null);
 			}
 
-			EntFireByHandle(MODEL, "RunScriptCode", "active=true", 0.44, null, null)	
-			EntFireByHandle(self, "RunScriptCode", "MoveToEnemyForce(250, 250, 0)", 0.45, null, null);	
-			EntFireByHandle(MODEL, "RunScriptCode", "active=false", 0.5, null, null)
+			EntFireByHandle(MODEL, "RunScriptCode", "active=true", 0.45, null, null)		
+			for(local ii =0.45; ii <= 0.6; ii += 0.01){
+				EntFireByHandle(self, "RunScriptCode", "MoveToEnemyForce(125, 125, 0)", ii, null, null);
+			}
+			EntFireByHandle(MODEL, "RunScriptCode", "active=false", 0.60, null, null)
 
-			EntFireByHandle(self, "CallScriptFunction", "AttackingOff", 1.3, null, null);
+			EntFireByHandle(self, "CallScriptFunction", "AttackingOff", 1.1, null, null);
 			break;
-		default:
+		case 3:
 			EntFireByHandle(MODEL, "SetAnimation", "attack03", 0, null, null);
 
-			for(local i =0.0; i <= 1.0; i += 0.01){
+			for(local i =0.0; i <= 2.2; i += LOOKAT_STEP){
 				EntFireByHandle(self,"CallScriptFunction","MonsterLookat",i,null,null);
 			}
 
-			EntFireByHandle(MODEL, "RunScriptCode", "active=true", 0.44, null, null)	
-			EntFireByHandle(self, "RunScriptCode", "MoveToEnemyForce(250, 250, 0)", 0.45, null, null);	
-			EntFireByHandle(MODEL, "RunScriptCode", "active=false", 0.5, null, null)
+			EntFireByHandle(MODEL, "RunScriptCode", "active=true", 0.65, null, null) // FIRST HIT
+			for(local ii =0.15; ii <= 0.75; ii += 0.01){
+				EntFireByHandle(self, "RunScriptCode", "MoveToEnemyForce(125, 125, 0)", ii, null, null);
+			}
+			EntFireByHandle(MODEL, "RunScriptCode", "active=false", 0.76, null, null)
 
-			EntFireByHandle(self, "CallScriptFunction", "AttackingOff", 1.15, null, null);
+			EntFireByHandle(MODEL, "RunScriptCode", "active=true", 1.05, null, null)	 // SECOND HIT
+			for(local iii =0.90; iii <= 1.20; iii += 0.01){
+				EntFireByHandle(self, "RunScriptCode", "MoveToEnemyForce(125, 125, 0)", iii, null, null);
+			}
+			EntFireByHandle(MODEL, "RunScriptCode", "active=false", 1.2, null, null)
+
+			EntFireByHandle(self, "CallScriptFunction", "AttackingOff", 1.8, null, null);
+
+			break;
+		case 4:
+			EntFireByHandle(MODEL, "SetAnimation", "attack04", 0, null, null);
+
+			for(local i =0.0; i <= 1.0; i += LOOKAT_STEP){
+				EntFireByHandle(self,"CallScriptFunction","MonsterLookat",i,null,null);
+			}
+
+			EntFireByHandle(MODEL, "RunScriptCode", "active=true", 0.6, null, null)	
+			for(local ii =0.15; ii <= 0.6; ii += 0.01){
+				EntFireByHandle(self, "RunScriptCode", "MoveToEnemyForce(125, 125, 0,true)", ii, null, null);
+			}
+			EntFireByHandle(MODEL, "RunScriptCode", "active=false", 1.05, null, null)
+
+			EntFireByHandle(self, "CallScriptFunction", "AttackingOff", 1.64, null, null);
+			break;
+		case 5:
+			EntFireByHandle(MODEL, "SetAnimation", "attack05", 0, null, null);
+
+			for(local i =0.0; i <= 2.2; i += LOOKAT_STEP){
+				EntFireByHandle(self,"CallScriptFunction","MonsterLookat",i,null,null);
+			}
+
+			EntFireByHandle(MODEL, "RunScriptCode", "active=true", 0.45, null, null) // FIRST HIT
+			for(local ii =0.15; ii <= 0.75; ii += 0.01){
+				EntFireByHandle(self, "RunScriptCode", "MoveToEnemyForce(125, 125, 0)", ii, null, null);
+			}
+			EntFireByHandle(MODEL, "RunScriptCode", "active=false", 0.6, null, null)
+
+			EntFireByHandle(MODEL, "RunScriptCode", "active=true", 1.15, null, null)	 // SECOND HIT
+			for(local iii =0.90; iii <= 1.20; iii += 0.01){
+				EntFireByHandle(self, "RunScriptCode", "MoveToEnemyForce(125, 125, 0)", iii, null, null);
+			}
+			EntFireByHandle(MODEL, "RunScriptCode", "active=false", 1.25, null, null)
+
+			EntFireByHandle(self, "CallScriptFunction", "AttackingOff", 1.65, null, null);
 			break;
 	}
 
@@ -624,7 +658,7 @@ function MoveToLastEnemyPositon(){
 	velocity.z = self.GetAbsVelocity().z;
 
 	if (boost_left){
-		velocity = Vector(velocity.x, velocity.y, velocity.z)-(self.GetRightVector()*120);
+		velocity = Vector(velocity.x, velocity.y velocity.z)-(self.GetRightVector()*120);
 	}
 	else if(boost_right){
 		velocity = Vector(velocity.x, velocity.y, velocity.z)+(self.GetRightVector()*120);
@@ -660,54 +694,37 @@ function MoveToEnemy(){
 	if (DEAD) return
 	if (ENEMY == null) return
 
-	if(run_behavior){
-		if (ANIMATION != "move"){
-			switch (RandomInt(1, 3)) {
-				case 1:
-					EntFireByHandle(MODEL, "SetAnimation", "run01", 0, null, null);
-					break;
-				case 2:
-					EntFireByHandle(MODEL, "SetAnimation", "run02", 0, null, null);
-					break;
-				case 3:
-					EntFireByHandle(MODEL, "SetAnimation", "run03", 0, null, null);
-					break;
-				default:
-					EntFireByHandle(MODEL, "SetAnimation", "run04", 0, null, null);
-					break;
-			}
-			ANIMATION <- "move";
-		}
-	} else {
-		if (ANIMATION != "move"){
-			switch (RandomInt(1, 7)) {
-				case 1:
-					EntFireByHandle(MODEL, "SetAnimation", "walk_feeble_01", 0, null, null);
-					break;
-				case 2:
-					EntFireByHandle(MODEL, "SetAnimation", "walk_feeble_02", 0, null, null);
-					break;
-				case 3:
-					EntFireByHandle(MODEL, "SetAnimation", "walk_feeble_03", 0, null, null);
-					break;
-				case 4:
-					EntFireByHandle(MODEL, "SetAnimation", "walk_feeble_04", 0, null, null);
-					break;
-				case 5:
-					EntFireByHandle(MODEL, "SetAnimation", "walk_feeble_05", 0, null, null);
-					break;
-				case 6:
-					EntFireByHandle(MODEL, "SetAnimation", "walk_feeble_06", 0, null, null);
-					break;
-				default:
-					EntFireByHandle(MODEL, "SetAnimation", "walk_feeble_07", 0, null, null);
-					break;
-			}
-			ANIMATION <- "move";
-		}
+	if (ANIMATION != "move"){
+		EntFireByHandle(MODEL, "SetAnimation", "run", 0, null, null);
+		ANIMATION <- "move";
 	}
 
-
+	// if (ANIMATION != "move"){
+	// 	switch (RandomInt(1, 7)) {
+	// 		case 1:
+	// 			EntFireByHandle(MODEL, "SetAnimation", "walk_feeble_01", 0, null, null);
+	// 			break;
+	// 		case 2:
+	// 			EntFireByHandle(MODEL, "SetAnimation", "walk_feeble_02", 0, null, null);
+	// 			break;
+	// 		case 3:
+	// 			EntFireByHandle(MODEL, "SetAnimation", "walk_feeble_03", 0, null, null);
+	// 			break;
+	// 		case 4:
+	// 			EntFireByHandle(MODEL, "SetAnimation", "walk_feeble_04", 0, null, null);
+	// 			break;
+	// 		case 5:
+	// 			EntFireByHandle(MODEL, "SetAnimation", "walk_feeble_05", 0, null, null);
+	// 			break;
+	// 		case 6:
+	// 			EntFireByHandle(MODEL, "SetAnimation", "walk_feeble_06", 0, null, null);
+	// 			break;
+	// 		default:
+	// 			EntFireByHandle(MODEL, "SetAnimation", "walk_feeble_07", 0, null, null);
+	// 			break;
+	// 	}
+	// 	ANIMATION <- "move";
+	// }
 
 	if (!ENEMY.IsAlive() || ENEMY.GetHealth() <= 0){
 		ENEMY = null
@@ -784,60 +801,17 @@ function MoveToEnemy(){
 
 }
 
-function MoveToEnemyForce(x=1,y=1,z=1,predict=false){
+function MoveToEnemyForce(x=1,y=1,z=1,forw=false){
 	//	printl("[NPC] Move to Enemy");
 	if (DEAD) return
 
 	if (ENEMY == null) return
 
 	local velocity = (ENEMY.GetCenter() - self.GetCenter());
-	velocity.Norm();
-
-	if(predict==true){
-		local right = self.GetRightVector()
-		//velocity += right * RandomFloat(-0.5,0.5) 
-
-		if(!predictopposite){
-			switch (RandomInt(1,4)) {
-				case 1:
-					predictoffset -= 0.1
-					break;
-				case 2:
-					predictoffset -= 0.2
-					break;
-				case 3:
-					predictoffset -= 0.5
-					break;
-				case 4:
-					predictoffset -= 1.0
-					break;
-			}
-			if (predictoffset < 0){
-				predictoffset = 0
-			}
-		} else {
-			switch (RandomInt(1,4)) {
-				case 1:
-					predictoffset += 0.1
-					break;
-				case 2:
-					predictoffset += 0.2
-					break;
-				case 3:
-					predictoffset += 0.5
-					break;
-				case 4:
-					predictoffset += 1.0
-					break;
-			}
-			if (predictoffset > 0){
-				predictoffset = 0
-			}
-		}
-		//printl("OFFSET = "+predictoffset)
-		velocity += right * predictoffset
-
+	if(forw==true){
+		velocity = self.GetForwardVector();
 	}
+	velocity.Norm();
 
 	velocity.x = velocity.x * x;
 	velocity.y = velocity.y * y;
