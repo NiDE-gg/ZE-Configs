@@ -1,4 +1,4 @@
-IncludeScript("warcraft/common.nut");
+if (!("WarcraftNideCommonLoaded" in getroottable())) IncludeScript("ze_wow_hogger_raid/common.nut");
 
 // -----------------------------------------------------------------------
 // Succubus — friendly companion NPC summoned by the Demonic Warlock.

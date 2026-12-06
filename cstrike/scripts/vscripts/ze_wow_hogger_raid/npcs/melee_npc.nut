@@ -1,5 +1,5 @@
-IncludeScript("warcraft/common.nut");
-IncludeScript("warcraft/npcs/profiles/melee_npc_profiles.nut");
+if (!("WarcraftNideCommonLoaded" in getroottable())) IncludeScript("ze_wow_hogger_raid/common.nut");
+if (!("WARCRAFTGetMeleeNPCProfile" in getroottable())) IncludeScript("ze_wow_hogger_raid/npcs/profiles/melee_npc_profiles.nut");
 
 // Simple melee NPC controller.
 // Attach this script to the NPC model entity.

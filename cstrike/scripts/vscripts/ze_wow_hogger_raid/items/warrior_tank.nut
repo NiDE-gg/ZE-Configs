@@ -1,4 +1,4 @@
-IncludeScript("warcraft/common.nut");
+if (!("WarcraftNideCommonLoaded" in getroottable())) IncludeScript("ze_wow_hogger_raid/common.nut");
 
 local REND_DAMAGE         = 500;
 local REND_BLEED_DAMAGE   = 50;

@@ -1,4 +1,4 @@
-IncludeScript("warcraft/common.nut");
+if (!("WarcraftNideCommonLoaded" in getroottable())) IncludeScript("ze_wow_hogger_raid/common.nut");
 
 local ARCANE_SHOT_DAMAGE          = 1200;
 local ARCANE_SHOT_RANGE           = 3000.0;

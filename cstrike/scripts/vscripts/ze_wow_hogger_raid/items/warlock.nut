@@ -1,4 +1,4 @@
-IncludeScript("warcraft/common.nut");
+if (!("WarcraftNideCommonLoaded" in getroottable())) IncludeScript("ze_wow_hogger_raid/common.nut");
 
 local MAX_SUCCUBI    = 3;
 local SPAWN_COOLDOWN = 10.0;
@@ -84,7 +84,7 @@ function SummonSuccubus() {
     // Register master BEFORE the script runs so Start() can read it immediately.
     ::WARCRAFT_SUCCUBUS_MASTERS[npc.GetEntityIndex()] <- caster;
 
-    npc.AcceptInput("RunScriptFile", "warcraft/npcs/succubus.nut", null, null);
+    npc.AcceptInput("RunScriptFile", "ze_wow_hogger_raid/npcs/succubus.nut", null, null);
 
     local setup =
         "if (\"SetNpcName\" in this) SetNpcName(\"Succubus\");" +

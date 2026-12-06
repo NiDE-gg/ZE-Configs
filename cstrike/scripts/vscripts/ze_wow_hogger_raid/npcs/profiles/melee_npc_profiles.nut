@@ -1,4 +1,4 @@
-IncludeScript("warcraft/common.nut");
+if (!("WarcraftNideCommonLoaded" in getroottable())) IncludeScript("ze_wow_hogger_raid/common.nut");
 
 // Default melee NPC profile — base template for all variants.
 if (!("WARCRAFT_MELEE_NPC_PROFILE_DEFAULT" in getroottable())) {

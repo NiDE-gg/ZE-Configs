@@ -1,4 +1,4 @@
-IncludeScript("warcraft/common.nut");
+if (!("WarcraftNideCommonLoaded" in getroottable())) IncludeScript("ze_wow_hogger_raid/common.nut");
 
 // -----------------------------------------------------------------------
 // Hogger — Boss Script
@@ -355,7 +355,7 @@ function SpawnHowlGnoll(targetOrigin) {
     NetProps.SetPropInt(npc, "m_takedamage",     2);
     npc.SetHealth(gnollHp);
 
-    npc.AcceptInput("RunScriptFile", "warcraft/npcs/melee_npc.nut", null, null);
+    npc.AcceptInput("RunScriptFile", "ze_wow_hogger_raid/npcs/melee_npc.nut", null, null);
 
     local setup =
         "if (\"SetNpcName\"      in this) SetNpcName(\"Riverpaw Gnoll\");" +
@@ -566,7 +566,7 @@ function SpawnBoss(origin) {
     NetProps.SetPropInt(ent, "m_CollisionGroup", 2);   // COLLISION_GROUP_DEBRIS — players pass through, bullets still hit
     NetProps.SetPropInt(ent, "m_takedamage",     2);
 
-    ent.AcceptInput("RunScriptFile", "warcraft/bosses/hogger.nut", null, null);
+    ent.AcceptInput("RunScriptFile", "ze_wow_hogger_raid/bosses/hogger.nut", null, null);
     EntFireByHandle(ent, "RunScriptCode", "if (\"Start\" in this) Start();", 0.05, null, null);
 
     BossLog("spawned at " + origin.x + " " + origin.y + " " + origin.z);

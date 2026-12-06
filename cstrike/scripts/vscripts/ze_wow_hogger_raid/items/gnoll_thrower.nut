@@ -1,4 +1,4 @@
-IncludeScript("warcraft/common.nut");
+if (!("WarcraftNideCommonLoaded" in getroottable())) IncludeScript("ze_wow_hogger_raid/common.nut");
 
 local SPEAR_DAMAGE         = 40;       // Spear damage - Original value was 85 now 40
 local SPEAR_SPEED          = 1100.0;   // forward speed (units/s)

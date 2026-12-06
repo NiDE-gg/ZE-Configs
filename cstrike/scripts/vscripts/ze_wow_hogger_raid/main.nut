@@ -1,4 +1,4 @@
-IncludeScript("warcraft/common.nut")
+if (!("WarcraftNideCommonLoaded" in getroottable())) IncludeScript("ze_wow_hogger_raid/common.nut");
 
 // Precaches shared models, sounds, and particle systems used across Warcraft map logic.
 function Precache()
@@ -429,7 +429,7 @@ if (!("WARCRAFTMeleeNPCSpawnCounter" in getroottable())) {
 };
 
 // Spawns and initializes a scripted melee NPC at a named anchor or entity reference.
-::WARCRAFTSpawnMeleeNPCAtAnchor <- function(anchor_ref, model_path = WARCRAFT_CONST.MODEL_NPC_ORC, profile = "Orc", display_name = "Melee NPC", script_path = "warcraft/npcs/melee_npc.nut") {
+::WARCRAFTSpawnMeleeNPCAtAnchor <- function(anchor_ref, model_path = WARCRAFT_CONST.MODEL_NPC_ORC, profile = "Orc", display_name = "Melee NPC", script_path = "ze_wow_hogger_raid/npcs/melee_npc.nut") {
 	local anchor = null;
 
 	if (WARCRAFTIsValidEntity(anchor_ref)) {
@@ -463,11 +463,12 @@ if (!("WARCRAFTMeleeNPCSpawnCounter" in getroottable())) {
 	npc.KeyValueFromString("targetname", npc_name);
 	npc.KeyValueFromString("model", model_path);
 	npc.KeyValueFromString("DefaultAnim", "stand");
-	npc.KeyValueFromString("vscripts", script_path);
+	// NiDE: no "vscripts" keyvalue. DispatchSpawn ran it (CBaseEntity::RunVScripts) and the
+	// RunScriptFile input below ran it again, so every spawn compiled the NPC script twice.
 	// BBox solid is more reliable for hitscan bullet damage than vphysics mode here.
 	npc.KeyValueFromInt("solid", 2);
 	// Keep macaque bone followers enabled for attachment-driven held rock behavior.
-	local needs_bone_followers = (script_path == "warcraft/npcs/wildlife_macaque.nut");
+	local needs_bone_followers = (script_path == "ze_wow_hogger_raid/npcs/wildlife_macaque.nut");
 	npc.KeyValueFromInt("DisableBoneFollowers", needs_bone_followers ? 0 : 1);
 	npc.KeyValueFromInt("disablereceiveshadows", 1);
 	npc.KeyValueFromInt("disableshadows", 1);
@@ -518,7 +519,7 @@ if (!("WARCRAFTMeleeNPCSpawnCounter" in getroottable())) {
 
 // Spawns a scripted NPC at ceiling height — anchor Z is used directly with no
 // ground snap, so the NPC starts hanging and drops when a player walks below.
-::WARCRAFTSpawnCeilingNPCAtAnchor <- function(anchor_ref, model_path = WARCRAFT_CONST.MODEL_NPC_SPIDER, profile = "GiantSpider", display_name = "Spider", script_path = "warcraft/npcs/spider.nut") {
+::WARCRAFTSpawnCeilingNPCAtAnchor <- function(anchor_ref, model_path = WARCRAFT_CONST.MODEL_NPC_SPIDER, profile = "GiantSpider", display_name = "Spider", script_path = "ze_wow_hogger_raid/npcs/spider.nut") {
 	local anchor = null;
 
 	if (WARCRAFTIsValidEntity(anchor_ref)) {
@@ -551,7 +552,7 @@ if (!("WARCRAFTMeleeNPCSpawnCounter" in getroottable())) {
 	npc.KeyValueFromString("targetname", npc_name);
 	npc.KeyValueFromString("model", model_path);
 	npc.KeyValueFromString("DefaultAnim", "hang");
-	npc.KeyValueFromString("vscripts", script_path);
+	// NiDE: no "vscripts" keyvalue, the RunScriptFile input below is the only run (see above).
 	npc.KeyValueFromInt("solid", 2);
 	npc.KeyValueFromInt("DisableBoneFollowers", 1);
 	npc.KeyValueFromInt("disablereceiveshadows", 1);
@@ -620,11 +621,11 @@ if (!("WARCRAFTMeleeNPCSpawnCounter" in getroottable())) {
 // -----------------------------------------------------------------------
 
 ::WARCRAFTSpawnSiren <- function(anchor_ref, display_name = "Siren", model_path = WARCRAFT_CONST.MODEL_NPC_SIREN) {
-	return WARCRAFTSpawnMeleeNPCAtAnchor(anchor_ref, model_path, "Siren", display_name, "warcraft/npcs/range_caster.nut");
+	return WARCRAFTSpawnMeleeNPCAtAnchor(anchor_ref, model_path, "Siren", display_name, "ze_wow_hogger_raid/npcs/range_caster.nut");
 };
 
 ::WARCRAFTSpawnOgreMage <- function(anchor_ref, display_name = "Ogre Mage", model_path = WARCRAFT_CONST.MODEL_NPC_OGRE_MAGE) {
-	return WARCRAFTSpawnMeleeNPCAtAnchor(anchor_ref, model_path, "OgreMage", display_name, "warcraft/npcs/range_caster.nut");
+	return WARCRAFTSpawnMeleeNPCAtAnchor(anchor_ref, model_path, "OgreMage", display_name, "ze_wow_hogger_raid/npcs/range_caster.nut");
 };
 
 ::WARCRAFTSpawnRandomRangeCaster <- function(anchor_ref) {
@@ -638,11 +639,11 @@ if (!("WARCRAFTMeleeNPCSpawnCounter" in getroottable())) {
 // -----------------------------------------------------------------------
 
 ::WARCRAFTSpawnCentaur <- function(anchor_ref, display_name = "Centaur", model_path = WARCRAFT_CONST.MODEL_NPC_CENTAUR) {
-	return WARCRAFTSpawnMeleeNPCAtAnchor(anchor_ref, model_path, "Centaur", display_name, "warcraft/npcs/range_archer.nut");
+	return WARCRAFTSpawnMeleeNPCAtAnchor(anchor_ref, model_path, "Centaur", display_name, "ze_wow_hogger_raid/npcs/range_archer.nut");
 };
 
 ::WARCRAFTSpawnThief <- function(anchor_ref, display_name = "Thief", model_path = WARCRAFT_CONST.MODEL_NPC_THIEF) {
-	return WARCRAFTSpawnMeleeNPCAtAnchor(anchor_ref, model_path, "Thief", display_name, "warcraft/npcs/range_archer.nut");
+	return WARCRAFTSpawnMeleeNPCAtAnchor(anchor_ref, model_path, "Thief", display_name, "ze_wow_hogger_raid/npcs/range_archer.nut");
 };
 
 ::WARCRAFTSpawnRandomRangeArcher <- function(anchor_ref) {

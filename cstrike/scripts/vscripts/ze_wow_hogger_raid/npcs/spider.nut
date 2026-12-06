@@ -1,5 +1,5 @@
-IncludeScript("warcraft/common.nut");
-IncludeScript("warcraft/npcs/profiles/spider_profiles.nut");
+if (!("WarcraftNideCommonLoaded" in getroottable())) IncludeScript("ze_wow_hogger_raid/common.nut");
+if (!("WARCRAFTGetSpiderProfile" in getroottable())) IncludeScript("ze_wow_hogger_raid/npcs/profiles/spider_profiles.nut");
 
 // Spider NPC — hangs upside-down from a ceiling, drops when a player walks
 // beneath, gets up, runs away from the nearest player, then fires homing

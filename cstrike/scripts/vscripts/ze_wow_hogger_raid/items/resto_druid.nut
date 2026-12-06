@@ -1,4 +1,4 @@
-IncludeScript("warcraft/common.nut");
+if (!("WarcraftNideCommonLoaded" in getroottable())) IncludeScript("ze_wow_hogger_raid/common.nut");
 
 local TRANQUILITY_RADIUS        = 900.0;
 local TRANQUILITY_HEAL_PER_TICK = 5;

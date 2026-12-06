@@ -1,5 +1,5 @@
-IncludeScript("warcraft/common.nut");
-IncludeScript("warcraft/npcs/profiles/range_caster_profiles.nut");
+if (!("WarcraftNideCommonLoaded" in getroottable())) IncludeScript("ze_wow_hogger_raid/common.nut");
+if (!("WARCRAFTGetRangeCasterProfile" in getroottable())) IncludeScript("ze_wow_hogger_raid/npcs/profiles/range_caster_profiles.nut");
 
 // Stationary range caster NPC — channels a spell and releases a homing fireball
 // that damages and ignites players on impact.

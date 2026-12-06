@@ -1,4 +1,4 @@
-IncludeScript("warcraft/common.nut")
+if (!("WarcraftNideCommonLoaded" in getroottable())) IncludeScript("ze_wow_hogger_raid/common.nut");
 
 // Escort path navigation helper.
 // Attach this script to a prop_dynamic entity and call StartEscortWalking() from map logic.

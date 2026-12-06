@@ -1,4 +1,4 @@
-IncludeScript("warcraft/common.nut");
+if (!("WarcraftNideCommonLoaded" in getroottable())) IncludeScript("ze_wow_hogger_raid/common.nut");
 
 local CRUSADER_DAMAGE            = 2000;
 local CRUSADER_KNOCKBACK_SPEED   = 650.0;

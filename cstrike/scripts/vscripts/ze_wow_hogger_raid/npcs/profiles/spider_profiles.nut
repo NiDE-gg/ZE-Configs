@@ -1,4 +1,4 @@
-IncludeScript("warcraft/common.nut");
+if (!("WarcraftNideCommonLoaded" in getroottable())) IncludeScript("ze_wow_hogger_raid/common.nut");
 
 // Default spider profile — base template for all spider variants.
 if (!("WARCRAFT_SPIDER_PROFILE_DEFAULT" in getroottable())) {

@@ -1,5 +1,6 @@
-IncludeScript("warcraft/constants.nut");
-IncludeScript("warcraft/experience.nut");
+// NiDE: NiDE copies under ze_wow_hogger_raid/, not the warcraft/ files packed in the BSP.
+IncludeScript("ze_wow_hogger_raid/constants.nut");
+IncludeScript("ze_wow_hogger_raid/experience.nut");
 
 // Global flag set around every warcraft-scripted TakeDamage call so the
 // CT armor event listener can skip compensation for ability/NPC damage.
@@ -295,7 +296,9 @@ if(!("HURTPLAYER_mult_t" in this))::HURTPLAYER_mult_t <- 1.00;			//__CSS__ css5 
 
 ::HURTPLAYER_INDEX <- 0;
 ::HURTPLAYER_DELAYS <- [0.00,0.00,0.10];	//hurt@0.00 > 0:rename > 1:cleanup > 2:ensurekill
-::HurtPlayer_tickslave <- null;
+// NiDE: every NPC spawn and every item script used to re-run this file, which reset
+// the tick relay reference: the old relay kept looping every 0.03 s next to a new one.
+if (!("HurtPlayer_tickslave" in getroottable())) ::HurtPlayer_tickslave <- null;
 ::HurtPlayer<-function(player,damage,forcepos=null,force=0,attacker=null,svg=null)
 {
 	if(::HurtPlayer_tickslave==null||!::HurtPlayer_tickslave.IsValid())
@@ -306,7 +309,8 @@ if(!("HURTPLAYER_mult_t" in this))::HURTPLAYER_mult_t <- 1.00;			//__CSS__ css5 
 		::HurtPlayer_tickslave.GetScriptScope().Tick <- function()
 		{
 			//EntFireByHandle(self,"RunScriptCode","newthread(Tick.bindenv(this)).call();",0.03,null,null);		//__CSS__ threading_disabled
-			EntFireByHandle(self,"RunScriptCode","Tick();",0.03,null,null);
+			// NiDE: CallScriptFunction instead of compiling "Tick();" every 0.03 s.
+			EntFireByHandle(self,"CallScriptFunction","Tick",0.03,null,null);
 			for(local i=0;i<kill_list.len();i++)
 			{
 				if(kill_list[i]==null||!kill_list[i].IsValid()||kill_list[i].IsAlive()==false||kill_list[i].IsNoclipping())
@@ -319,7 +323,7 @@ if(!("HURTPLAYER_mult_t" in this))::HURTPLAYER_mult_t <- 1.00;			//__CSS__ css5 
 				EntFireByHandle(kill_list[i],"SetHealth","-1",0.00,null,null);
 			}
 		}
-		EntFireByHandle(::HurtPlayer_tickslave,"RunScriptCode","Tick();",0.03,null,null);
+		EntFireByHandle(::HurtPlayer_tickslave,"CallScriptFunction","Tick",0.03,null,null);
 	}
 	//newthread(::_HurtPlayer.bindenv(::HurtPlayer_tickslave.GetScriptScope())).call(player,damage,forcepos,force,attacker,svg);		//__CSS__ threading_disabled
 	::_HurtPlayer(player,damage,forcepos,force,attacker,svg);
@@ -593,3 +597,7 @@ if (!("WARCRAFTHealthbarTick" in getroottable())) {
     };
 }
 
+// NiDE: marks this file as loaded. The scripts include it behind this flag, so an NPC spawn
+// no longer recompiles common.nut, constants.nut and experience.nut (everything here lives in
+// the root table).
+::WarcraftNideCommonLoaded <- true;

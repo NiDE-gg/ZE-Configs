@@ -1,4 +1,4 @@
-IncludeScript("warcraft/common.nut")
+if (!("WarcraftNideCommonLoaded" in getroottable())) IncludeScript("ze_wow_hogger_raid/common.nut");
 
 local player = null; // Player/client controlling the model.
 local model = null; // Dynamic model entity that plays animations.

@@ -1,5 +1,5 @@
-IncludeScript("warcraft/common.nut");
-IncludeScript("warcraft/npcs/profiles/range_archer_profiles.nut");
+if (!("WarcraftNideCommonLoaded" in getroottable())) IncludeScript("ze_wow_hogger_raid/common.nut");
+if (!("WARCRAFTGetRangeArcherProfile" in getroottable())) IncludeScript("ze_wow_hogger_raid/npcs/profiles/range_archer_profiles.nut");
 
 // Stationary range archer NPC — draws a bow, then releases a homing arrow
 // that tracks the target with light gravity and plays an impact on hit.

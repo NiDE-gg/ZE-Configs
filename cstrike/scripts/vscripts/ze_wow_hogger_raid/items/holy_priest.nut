@@ -1,4 +1,4 @@
-IncludeScript("warcraft/common.nut");
+if (!("WarcraftNideCommonLoaded" in getroottable())) IncludeScript("ze_wow_hogger_raid/common.nut");
 
 local HOLY_NOVA_HEAL        = 20;
 local HOLY_NOVA_RADIUS      = 500.0;

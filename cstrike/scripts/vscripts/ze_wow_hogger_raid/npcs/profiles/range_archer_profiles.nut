@@ -1,4 +1,4 @@
-IncludeScript("warcraft/common.nut");
+if (!("WarcraftNideCommonLoaded" in getroottable())) IncludeScript("ze_wow_hogger_raid/common.nut");
 
 // Default range archer profile — base template for all archer variants.
 if (!("WARCRAFT_RANGE_ARCHER_PROFILE_DEFAULT" in getroottable())) {
