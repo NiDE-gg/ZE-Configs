@@ -1288,9 +1288,9 @@ perkhp_zm_cost <- 45;
 perkhp_hm_cost <- 30;
 ::perkhp_hm_maxlvl <- 8; // 300hp - CS:S port: the highest level you can buy (100 + 8 * 25 = 300 HP)
 // CS:S port: every boss's starting HP (SetHP / AddHPInit) is multiplied by this (2.0 = 200%)
-::BOSS_HP_SCALE <- 2.0;
+::BOSS_HP_SCALE <- 1.0;
 // CS:S port: the Earth Materia's wall this many units further away from its user (0 = like CS:GO, ~140 in front)
-::EARTH_EXTRA_DIST <- 60;
+::EARTH_EXTRA_DIST <- 32;
 // CS:S port: Reno's lasers you crouch under (first Reno 1890 / 1895, last Reno 1891 / 1895) are this much lower: a CS:S
 // player is 62 tall (CS:GO 72), so he could stand under them. 10 = the same overlap with a standing player as in
 // CS:GO, crouching (CS:S 45, CS:GO 54) still gets under. 0 = the CS:GO heights.
@@ -9848,6 +9848,8 @@ function StartCD(cooldown = 0)
 function StartCounter(counter)
 {
 	local item = GetItemByButton(caller);
+	if(item == null)   // CS:S port: a button that is not (or no longer) in ITEM_OWNER - "the index 'owner' does not exist"
+		return;
 	if(activator != item.owner)
 		return;
 	if(item.type != 3)
