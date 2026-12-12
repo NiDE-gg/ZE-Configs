@@ -20,7 +20,7 @@ function Tick()
     {
         foreach(p in PLAYERS)
         {
-            if(p.IsValid() && p.GetTeam() == 2 && p.GetHealth() > 0)
+            if(p != null && typeof p == "instance" && p.IsValid() && p.GetTeam() == 2 && p.GetHealth() > 0)   // CS:S: Touch can push a null activator
             {
                 local spos = self.GetOrigin();
                 local apos = p.GetOrigin();
@@ -43,7 +43,8 @@ function Tick()
 
 function Touch()
 {
-    PLAYERS.push(activator);
+    if (activator != null && activator.IsValid())   // CS:S port
+        PLAYERS.push(activator);
 }
 
 function EndTouch()

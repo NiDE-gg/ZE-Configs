@@ -992,6 +992,12 @@ function SetVipSkin()
 	}
 	else
 	{
+		// CS:S port: the Sephiroth zombie skin is off for now - shooting it crashes players (model decals). Next version.
+		pl.tskin = null;
+		ResetVipModel(activator, pl);
+		ClientPrint(activator, 3, "\x07FF4040Sephiroth skin is disabled (broken in CS:S) - maybe fixed in the next version");
+		return;
+
 		if(pl.tskin == T_VIP_MODEL)
 		{
 			pl.tskin = null;

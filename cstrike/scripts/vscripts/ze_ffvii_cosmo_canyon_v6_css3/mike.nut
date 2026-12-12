@@ -79,6 +79,26 @@ Rock_CD <- 30.0;
 Rock_CAN <- true;
 au <- true;
 
+// CS:S port: how to use it, shown to the new holder for a few seconds after the pickup
+function ShowItemHint(text, time = 7.0)
+{
+    if (Owner == null || !Owner.IsValid())
+        return;
+    local t = Entities.CreateByClassname("game_text");
+    t.__KeyValueFromFloat("x", -1.0);
+    t.__KeyValueFromFloat("y", 0.32);
+    t.__KeyValueFromVector("color", Vector(255, 255, 255));
+    t.__KeyValueFromInt("channel", 3);
+    t.__KeyValueFromInt("effect", 0);
+    t.__KeyValueFromFloat("fadein", 0.1);
+    t.__KeyValueFromFloat("fadeout", 0.5);
+    t.__KeyValueFromFloat("holdtime", time);
+    t.__KeyValueFromInt("spawnflags", 0);
+    t.__KeyValueFromString("message", text);
+    EntFireByHandle(t, "Display", "", 1.5, Owner, Owner);
+    EntFireByHandle(t, "Kill", "", time + 3.0, null, null);
+}
+
 function PickUp()
 {
     if(activator.GetTeam() == 2 ||
@@ -103,6 +123,7 @@ function PickUp()
     SetAnimation(anim_Ultimate);
     Spawning = true;
 
+    ShowItemHint("RED XIII\nRIGHT CLICK: stone attack - burns and slows zombies (30 s cooldown)\nZombies have to break your hitbox to kill you");
     Tick();
 }
 
