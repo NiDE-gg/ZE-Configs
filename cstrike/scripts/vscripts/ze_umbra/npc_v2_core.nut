@@ -14,8 +14,8 @@
 //
 // Attaques et dégâts : 100 % la map (trigger_hurt parentés + relais d'attaque aléatoires, fumée, lame de feu, poison…).
 // Le script n'inflige AUCUN dégât et ne touche à aucun trigger_hurt. Il voit seulement quand la map joue une animation
-// d'attaque (séquence du modèle qui n'est plus la marche / course / repos) et le NPC s'arrête pendant l'attaque au
-// lieu de glisser en courant.
+// d'attaque (séquence du modèle qui n'est plus la marche / course / repos) : il continue alors d'avancer sur sa cible
+// (MAP_ATTACK_MOVE) et ne relance pas sa propre animation par-dessus.
 //
 // États : IDLE (pause / patrouille autour du spawn) -> CHASE (poursuite / encerclement) -> SEARCH (dernière position
 //         vue) ; MAPATTACK (la map joue une attaque) ; STUN ; DEAD
@@ -30,7 +30,9 @@ TICK                 <- 0.1;
 TICK_JITTER          <- 0.02;
 
 // --- corps ---
-HULL_MINS            <- Vector(-16, -16, 0);   // boîte de collision du script (SetSize, comme les originaux)
+// boîte de collision du moteur : elle ne sert qu'aux MURS. Son bas est levé au-dessus du sol (marches et pentes passent
+// dessous) : elle ne peut donc plus se planter dans un displacement. Le sol est suivi par des traits (voir FollowGround).
+HULL_MINS            <- Vector(-16, -16, 20);
 HULL_MAXS            <- Vector(16, 16, 72);
 COLLISION_GROUP      <- 1;
 RADIUS               <- 20.0;     // collision entre NPC : épaisseur du corps (deux NPC restent à RADIUS + RADIUS de l'autre), 20 = knight
@@ -44,45 +46,47 @@ STILL_GRAVITY_CHECK  <- 1.0;      // immobile et posé : le sol n'est revérifi�
 
 // --- détection ---
 AGGRO_RADIUS         <- 1248.0;
-LOSE_RADIUS          <- 1700.0;
-LOOK_INTERVAL_MIN    <- 1.0;
-LOOK_INTERVAL_MAX    <- 1.8;
+LOSE_RADIUS          <- 2000.0;
+LOOK_INTERVAL_MIN    <- 0.5;
+LOOK_INTERVAL_MAX    <- 0.9;
 LOS_INTERVAL         <- 0.3;
-LOS_CANDIDATES       <- 3;
+LOS_CANDIDATES       <- 5;
 SENSE_RADIUS         <- 150.0;
-MAX_Z_DIFF           <- 120.0;
+MAX_Z_DIFF           <- 160.0;
 SWITCH_RATIO         <- 0.7;
 
 // --- mémoire ---
-LOS_GRACE            <- 0.6;
-MEMORY_TIME          <- 5.0;
+LOS_GRACE            <- 2.0;      // continue à foncer sur sa cible ce temps-là après l'avoir perdue de vue
+MEMORY_TIME          <- 8.0;
 ARRIVE_RADIUS        <- 40.0;
 
 // --- déplacement ---
 CHASE_SPEED          <- 190.0;
-SEARCH_SPEED         <- 150.0;
-STOP_RADIUS          <- 56.0;
-RESUME_RADIUS        <- 84.0;
-TURN_RATE            <- 300.0;
+SEARCH_SPEED         <- 190.0;
+STOP_RADIUS          <- 24.0;     // plus petit que la portée du trigger_hurt : il reste collé à sa cible
+RESUME_RADIUS        <- 34.0;     // repart dès que la cible recule
+LEAD_TIME            <- 0.35;     // vise là où la cible sera dans ce temps (s), 0 = vise où elle est
+TURN_RATE            <- 420.0;
 FACE_MIN_DIST        <- 12.0;
 
 // --- encerclement ---
 ENCIRCLE             <- true;
 ENCIRCLE_MIN         <- 2;
-ENCIRCLE_START       <- 320.0;
-ENCIRCLE_RADIUS      <- 78.0;
-ENCIRCLE_STEP        <- 45.0;
+ENCIRCLE_MAX_SPEED   <- 90.0;     // cible plus rapide que ça : ligne droite, pas d'encerclement
+ENCIRCLE_START       <- 150.0;    // plus loin : ligne droite vers la cible
+ENCIRCLE_RADIUS      <- 24.0;
+ENCIRCLE_STEP        <- 30.0;
 SLOT_REFRESH         <- 0.5;
 
 // --- attaques ---
-MAP_ATTACK_MOVE      <- 0.0;      // vitesse pendant une attaque de la map, en part de CHASE_SPEED (0 = s'arrête, 1 = comme avant)
-MAP_ATTACK_TURN      <- 90.0;     // rotation vers la cible pendant l'attaque (degrés/s)
+MAP_ATTACK_MOVE      <- 1.0;      // vitesse pendant une attaque de la map, en part de CHASE_SPEED (0 = s'arrête, 1 = comme l'original)
+MAP_ATTACK_TURN      <- 300.0;    // rotation vers la cible pendant l'attaque (degrés/s)
 MAP_ATTACK_MAX       <- 6.0;      // sécurité : fin forcée après ce temps (s)
 LOCO_ANIMS           <- [];       // autres animations de déplacement posées par la map (ex. "Run") : ne comptent pas comme attaque
 NORMAL_COLOR         <- "255 255 255";
 
 // --- dégâts reçus : recul et étourdissement ---
-RECOIL_PER_DAMAGE    <- 4.0;
+RECOIL_PER_DAMAGE    <- 0.0;      // 0 = les balles ne le repoussent plus (à 40 tireurs il n'avançait jamais)
 RECOIL_MAX           <- 320.0;
 RECOIL_DECAY         <- 8.0;
 POISE                <- 150.0;
@@ -97,6 +101,7 @@ STUCK_CHECK          <- 0.5;
 STUCK_RATIO          <- 0.25;
 STUCK_SIDESTEP_TIME  <- 0.6;
 STUCK_GIVEUP         <- 6;
+STUCK_DEAD_DIST      <- 6.0;      // moins de ça parcouru en STUCK_GIVEUP vérifs : vraiment coincé -> ramené au dernier endroit libre
 
 // --- patrouille au repos ---
 PATROL               <- true;
@@ -121,12 +126,23 @@ PATROL_ARRIVE        <- 28.0;
 STEP_HEIGHT          <- 18.0;
 GRAVITY              <- 800.0;
 MAX_FALL_SPEED       <- 1000.0;
+PROBE_UP             <- 48.0;     // les traits de sol partent de cette hauteur au-dessus des pieds (jamais de sous la surface)
+PROBE_DOWN           <- 2000.0;   // et descendent jusque-là
+DROP_HEIGHT          <- 28.0;     // sol plus bas que ça : il tombe ; sinon il descend la pente
+CLIMB_MAX            <- 28.0;     // sol devant plus haut que ça (en un think) : c'est un mur, il n'y monte pas
+CLIMB_SPEED          <- 320.0;    // vitesse verticale maximale en montée
+BURIED_CHECK         <- 0.5;      // vérifie toutes les N secondes qu'il n'est pas sous le terrain
+BURIED_UP            <- 400.0;    // enterré : cherche la surface jusqu'à cette hauteur au-dessus de lui
+GROUND_HALF          <- 0.0;      // grands corps : suit aussi le sol à cette distance devant et derrière (0 = centre seul)
 
 // --- collision entre NPC ---
-SEPARATION_PUSH      <- 15.0;
+SEPARATION_PUSH      <- 10.0;
+SEPARATION_RUN       <- 0.65;     // cible qui court : ils se serrent davantage pour ne pas se gêner
+SEPARATION_SLACK     <- 4.0;      // chevauchement toléré sans pousser : pas de tremblement quand ils sont serrés
 SEPARATION_MAX       <- 250.0;
 AVOID_MARGIN         <- 32.0;     // l'évitement commence à RADIUS + RADIUS + AVOID_MARGIN
-AVOID_WEIGHT         <- 0.6;
+AVOID_WEIGHT         <- 0.35;
+GIANT_RATIO          <- 2.0;      // corps ce nombre de fois plus gros que l'autre : il n'est pas gêné par les petits
 
 // --- apparition (mimic : se réveille avant de bouger) ---
 SPAWN_ANIM           <- "";
@@ -152,6 +168,8 @@ ST_NAMES <- ["IDLE", "CHASE", "SEARCH", "WINDUP", "STRIKE", "RECOVER", "STUN", "
 // --- compatibilité avec la map et les originaux ---
 IS_BROKEN <- false;
 IS_REMOVED <- false;
+SETTLED <- false;                 // pieds posés au sol (écart < 1,5 u) : condition du sommeil
+KILLED <- false;
 SPAWNING <- false;
 
 // --- handles ---
@@ -192,11 +210,23 @@ PATROL_GOAL <- null;
 PATROL_LAST <- -1;
 PATROL_IDX <- -1;
 PATROL_WAIT_UNTIL <- 0.0;
-STEP_T <- -100.0;
 SPAWN_END <- 0.0;
 GROUNDED <- false;
 STILL <- false;
 GRAV_NEXT <- 0.0;
+RUNNING <- false;       // sa cible se déplace
+CROWD_T <- -100.0;      // dernière fois qu'un autre NPC l'a empêché d'avancer
+LAST_VZ <- 0.0;         // vitesse verticale envoyée au dernier think
+VZ_DRIFT <- 0.0;        // gravité ajoutée par le moteur entre deux thinks (0 si aucune), compensée
+SAFE <- [];             // derniers endroits où il marchait librement (déblocage)
+SAFE_T <- 0.0;
+SAFE_FROM <- null;
+BURIED_NEXT <- 0.0;
+STUCK_FROM <- null;
+STUCK_FAR <- 0.0;
+STUCK_PATH <- 0.0;
+STUCK_LAST <- null;
+RESCUES <- 0;           // nombre de remontées / déblocages (diagnostic)
 ASLEEP <- false;
 MAP_ATTACKS <- 0;
 
@@ -272,16 +302,26 @@ if (!("NV2_PREFIXES" in getroottable()))
 	return (knight in c.ang) ? c.ang[knight] : null;
 }
 
-::KV2_Attackers <- function(target, except)
+// retire du registre les NPC morts ou supprimés (fin de round, zone fermée par la map) : sans ça la liste grossit de
+// round en round et chaque NPC la parcourt à chaque think
+::NV2_Prune <- function()
 {
-	local n = 0;
-	foreach (k in ::KNIGHT_V2.list)
+	local R = ::KNIGHT_V2;
+	local now = Time();
+	if (("prune_t" in R) && now >= R.prune_t && now - R.prune_t < 2.0) return;
+	R.prune_t <- now;
+	local alive = [];
+	foreach (k in R.list)
 	{
-		if (k == except || k == null || !k.IsValid()) continue;
+		if (k == null || !k.IsValid()) continue;
 		local sc = k.GetScriptScope();
-		if (sc != null && sc.ENEMY == target && (sc.STATE == sc.ST_WINDUP || sc.STATE == sc.ST_STRIKE)) n++;
+		if (sc == null || !("STATE" in sc) || sc.STATE == sc.ST_DEAD) continue;
+		alive.push(k);
 	}
-	return n;
+	R.list = alive;
+	local keep = {};
+	foreach (key, c in R.slots) if (now >= c.t && now - c.t < 5.0) keep[key] <- c;
+	R.slots = keep;
 }
 
 // points les plus proches entre deux segments 2D [p1,q1] et [p2,q2] (corps en gélule) -> [x1, y1, x2, y2]
@@ -333,6 +373,7 @@ function OnPostSpawn()
 	self.KeyValueFromInt("collisiongroup", COLLISION_GROUP);
 	self.SetSize(HULL_MINS, HULL_MAXS);
 	self.SetAngularVelocity(0, 0, 0);
+	try { self.SetGravity(0.00001); } catch (e) {}      // la chute est faite par le script (0 voudrait dire « normale »)
 	EntFireByHandle(self, "AddOutput", "movetype 3", FrameTime(), null, null);
 
 	// dégâts reçus : ConnectOutput appelle la fonction dans le scope de l'entité qui émet (la hitbox), pas le nôtre.
@@ -352,6 +393,7 @@ function OnPostSpawn()
 	local known = false;
 	foreach (p in ::NV2_PREFIXES) if (p == NAME_PREFIX) known = true;
 	if (!known) ::NV2_PREFIXES.push(NAME_PREFIX);
+	::NV2_Prune();
 	::KNIGHT_V2.list.push(self);
 
 	// animations de déplacement : tout le reste, joué par la map, est une attaque
@@ -467,27 +509,40 @@ function IsLOS(target)
 	local a = self.GetCenter();
 	local b = target.GetCenter();
 	if (fabs(a.z - b.z) > MAX_Z_DIFF) return false;
-	return Clear(a + Vector(0, 0, 20), b + Vector(0, 0, 20));
+	return Trace(a + Vector(0, 0, 20), b + Vector(0, 0, 20), MASK_SIGHT).fraction >= 1.0;
 }
 
-// trait dégagé : seul le décor bloque (pas le joueur visé, pas les hitbox des NPC)
-function Clear(a, b)
+// Trait contre le décor seulement. Le masque n'a pas CONTENTS_MONSTER : joueurs et boîtes des NPC n'arrêtent pas le
+// trait ; restent les hitbox des NPC (func_physbox), qu'on traverse en relançant le trait derrière elles (avant, une
+// hitbox touchée faisait conclure « rien devant » : mur ou sol caché derrière elle jamais vu).
+// Renvoie la table de TraceLineEx, fraction ramenée au trait entier [a, b].
+MASK_GROUND <- 0x400B;      // SOLID | WINDOW | GRATE | MOVEABLE (grilles et vitres comprises)
+MASK_SIGHT  <- 0x40C1;      // SOLID | BLOCKLOS | OPAQUE | MOVEABLE
+function Trace(a, b, mask)
 {
-	local t = { start = a, end = b, ignore = self };
-	TraceLineEx(t);
-	if (t.fraction >= 1.0) return true;
-	if (("enthit" in t) && t.enthit != null && t.enthit.IsValid()) return ::NV2_Transparent(t.enthit);
-	return false;
+	local full = (b - a).Length();
+	local from = a, ign = self, t = null;
+	for (local i = 0; i < 14; i++)
+	{
+		t = { start = from, end = b, ignore = ign, mask = mask };
+		TraceLineEx(t);
+		if (t.fraction >= 1.0) { t.pos <- b; return t; }
+		if (!("enthit" in t) || t.enthit == null || !t.enthit.IsValid() || !::NV2_Transparent(t.enthit)) break;
+		// dans ou contre la hitbox d'un NPC : on l'ignore ; deux hitbox qui se chevauchent : on avance aussi de 6 u
+		local hit = from + (b - from) * t.fraction;
+		if (i > 0 && full > 8.0) hit = hit + (b - a) * (6.0 / full);
+		if ((hit - a).Length() >= full) { t.fraction = 1.0; t.pos <- b; return t; }
+		from = hit;
+		ign = t.enthit;
+	}
+	local pos = from + (b - from) * t.fraction;
+	t.pos <- pos;
+	t.fraction = (full > 0.01) ? (pos - a).Length() / full : 1.0;
+	if (t.fraction >= 1.0) t.fraction = 0.9999;
+	return t;
 }
 
-function ClearWorld(a, b)
-{
-	local t = { start = a, end = b, ignore = self };
-	TraceLineEx(t);
-	if (t.fraction >= 1.0) return 1.0;
-	if (("enthit" in t) && t.enthit != null && t.enthit.IsValid() && ::NV2_Transparent(t.enthit)) return 1.0;
-	return t.fraction;
-}
+function ClearWorld(a, b) { return Trace(a, b, MASK_GROUND).fraction; }
 
 function Dist2D(a, b)
 {
@@ -593,6 +648,7 @@ function Steer(goal, speed)
 		if (k == self || k == null || !k.IsValid()) continue;
 		local sc = k.GetScriptScope();
 		if (sc == null) continue;
+		if (RADIUS >= OtherRadius(sc) * GIANT_RATIO) continue;
 		local ar = RADIUS + OtherRadius(sc) + BODY_HALF + OtherHalf(sc) + AVOID_MARGIN;
 		local o = k.GetOrigin();
 		local dx = my.x - o.x, dy = my.y - o.y;
@@ -625,14 +681,13 @@ function Drive(dir, speed, now, dt)
 	}
 	v.x += RECOIL.x; v.y += RECOIL.y;
 	Separate(v);
+	// gravité ajoutée par le moteur depuis le dernier think (0 en principe) : mesurée, puis compensée
+	local drift = self.GetAbsVelocity().z - LAST_VZ;
+	if (drift > 0.0) drift = 0.0; else if (drift < -120.0) drift = -120.0;
+	VZ_DRIFT = VZ_DRIFT * 0.7 + drift * 0.3;
 	// immobile et posé : pas de traits de sol à chaque think (le sol est revérifié toutes les STILL_GRAVITY_CHECK s)
-	if (v.x * v.x + v.y * v.y < 1.0 && GROUNDED && ZVEL == 0.0 && now < GRAV_NEXT)
-	{
-		if (!STILL) { self.SetAbsVelocity(Vector(0, 0, 0)); STILL = true; }
-		return;
-	}
-	StepUp(v, dt);
-	v.z = Gravity(dt);
+	if (STILL && v.x * v.x + v.y * v.y < 1.0 && GROUNDED && VZ_DRIFT > -1.0 && now < GRAV_NEXT) return;
+	v.z = FollowGround(v, now, dt);
 	if (v.x * v.x + v.y * v.y < 1.0 && v.z == 0.0)
 	{
 		GRAV_NEXT = now + STILL_GRAVITY_CHECK;
@@ -640,6 +695,7 @@ function Drive(dir, speed, now, dt)
 		STILL = true;
 	}
 	else { STILL = false; GRAV_NEXT = 0.0; }
+	LAST_VZ = v.z;
 	self.SetAbsVelocity(v);
 
 	local k = 1.0 - RECOIL_DECAY * dt;
@@ -661,7 +717,10 @@ function Separate(v)
 		if (k == self || k == null || !k.IsValid()) continue;
 		local sc = k.GetScriptScope();
 		if (sc == null || sc.STATE == sc.ST_DEAD) continue;
-		local sep = RADIUS + OtherRadius(sc);
+		local orad = OtherRadius(sc);
+		if (RADIUS >= orad * GIANT_RATIO) continue;                 // le géant ne cède pas la place
+		local sep = (RADIUS + orad) * (RUNNING ? SEPARATION_RUN : 1.0);
+		if (orad >= RADIUS * GIANT_RATIO) sep *= 0.5;               // le petit peut se tenir entre ses pattes
 		local oh = OtherHalf(sc);
 		local reach = sep + BODY_HALF + oh;
 		local o = k.GetOrigin();
@@ -678,98 +737,215 @@ function Separate(v)
 		}
 		local d = sqrt(dx * dx + dy * dy);
 		if (d >= sep) continue;
+		CROWD_T = Time();
 		local nx, ny;
 		if (d < 0.5) { local a = RandomFloat(0.0, 6.2831853); nx = cos(a); ny = sin(a); }
 		else { nx = dx / d; ny = dy / d; }
 		local vn = v.x * nx + v.y * ny;
 		if (vn < 0.0) { v.x -= nx * vn; v.y -= ny * vn; }
-		local push = (sep - d) * SEPARATION_PUSH;
+		if (sep - d <= SEPARATION_SLACK) continue;
+		local push = (sep - d - SEPARATION_SLACK) * SEPARATION_PUSH;
 		if (push > SEPARATION_MAX) push = SEPARATION_MAX;
 		v.x += nx * push; v.y += ny * push;
 	}
 }
 
-function StepUp(v, dt)
+// --- sol -------------------------------------------------------------------------------------------------------------
+// Un displacement n'arrête un trait que par-dessus : vu de dessous il n'existe pas. Donc :
+//  - tous les traits de sol partent de la hauteur de la taille (PROBE_UP), pas des pieds ;
+//  - le NPC n'est jamais téléporté vers le bas : il suit le sol par sa vitesse verticale (donc sans à-coups) ;
+//  - s'il se retrouve quand même dessous, SurfaceAbove() retrouve la surface au-dessus et il y est reposé.
+
+// hauteur du sol sous (x, y), en partant de z + up ; null = rien trouvé (trou, ou départ dans un solide)
+function FloorAt(x, y, z, up)
 {
-	local sp = sqrt(v.x * v.x + v.y * v.y);
-	if (sp < 1.0) return;
-	local d = Vector(v.x / sp, v.y / sp, 0);
-	local he = HalfExtent(d);
-	local o = self.GetOrigin();
-	local look = he + sp * dt + 4.0;
-	local pied = o + Vector(0, 0, 2);
-	if (ClearWorld(pied, pied + d * look) >= 1.0) return;
-	local haut = o + Vector(0, 0, STEP_HEIGHT + 2);
-	if (ClearWorld(haut, haut + d * look) < 1.0) return;
-	local p = haut + d * (he + 6.0);
-	local f = ClearWorld(p, p - Vector(0, 0, STEP_HEIGHT + 2));
-	if (f >= 1.0) return;
-	local hh = (STEP_HEIGHT + 2) * (1.0 - f);
-	if (hh > 0.5 && hh <= STEP_HEIGHT + 0.5) { self.SetAbsOrigin(o + Vector(0, 0, hh + 0.5)); ZVEL = 0.0; STEP_T = Time(); }
+	local a = Vector(x, y, z + up);
+	local t = Trace(a, Vector(x, y, z - PROBE_DOWN), MASK_GROUND);
+	if (t.fraction >= 1.0) return null;
+	if (t.fraction <= 0.0 || (("startsolid" in t) && t.startsolid)) return null;
+	return t;
 }
 
-function GroundGap(p)
+// sol sous les pieds ; si la taille est dans un plafond ou un mur, on repart de plus bas
+function FloorHere(o)
 {
-	local f = ClearWorld(p + Vector(0, 0, 1), p - Vector(0, 0, STEP_HEIGHT + 1));
-	return (f >= 1.0) ? -1.0 : (STEP_HEIGHT + 2) * f - 1.0;
+	local t = FloorAt(o.x, o.y, o.z, PROBE_UP);
+	return (t != null) ? t : FloorAt(o.x, o.y, o.z, STEP_HEIGHT);
 }
 
-function Gravity(dt)
+// surface au-dessus de lui (enterré sous un displacement) : on monte jusqu'au plafond, puis on redescend
+function SurfaceAbove(o)
 {
-	GROUNDED = true;
-	if (Time() - STEP_T < 0.3) { ZVEL = 0.0; return 0.0; }
+	local a = o + Vector(0, 0, PROBE_UP);
+	local up = Trace(a, o + Vector(0, 0, BURIED_UP), MASK_GROUND);
+	local h = up.pos.z - o.z - 2.0;
+	if (h <= PROBE_UP) return null;
+	local t = FloorAt(o.x, o.y, o.z, h);
+	// plus près que ça, les traits de sol normaux la voient déjà : elle est rattrapée en douceur
+	return (t != null && t.pos.z > o.z + PROBE_UP * 0.75) ? t.pos.z : null;
+}
+
+function FollowGround(v, now, dt)
+{
 	local o = self.GetOrigin();
-	local gap = GroundGap(o);
-	if (gap >= 0.0 && gap <= 1.0) { ZVEL = 0.0; return 0.0; }
-	local x1 = HULL_MINS.x - 1, x2 = HULL_MAXS.x + 1, y1 = HULL_MINS.y - 1, y2 = HULL_MAXS.y + 1;
-	foreach (c in [Vector(x2, y2, 0), Vector(x1, y2, 0), Vector(x2, y1, 0), Vector(x1, y1, 0)])
+	local here = FloorHere(o);
+	SETTLED = false;
+	local last = (SAFE.len() > 0) ? SAFE[SAFE.len() - 1] : null;
+
+	// plus de sol dessous, chute, ou contrôle régulier (il peut marcher sur un plancher caché sous le terrain) :
+	// est-il passé SOUS la surface ? Un vrai plafond arrête le trait vers le haut, un displacement vu d'en dessous non.
+	if (here == null || now >= BURIED_NEXT || (o.z - here.pos.z > DROP_HEIGHT && ZVEL < -150.0))
 	{
-		local g = GroundGap(o + c);
-		if (g >= 0.0 && (gap < 0.0 || g < gap)) gap = g;
+		BURIED_NEXT = now + BURIED_CHECK;
+		local s = SurfaceAbove(o);
+		// seulement si cette surface est celle où il marchait (pas l'étage du dessus après une vraie chute)
+		if (s != null && (last == null || fabs(s - last.z) <= 96.0)) { PlaceAt(Vector(o.x, o.y, s + 1.0)); return 0.0; }
+		if (here == null)
+		{
+			if (last != null) { PlaceAt(last); v.x = 0.0; v.y = 0.0; return 0.0; }
+			GROUNDED = true; ZVEL = 0.0;                    // aucun repère : il reste à sa hauteur plutôt que de tomber sans fin
+			return 0.0;
+		}
 	}
-	if (gap < 0.0)
+
+	local fz = here.pos.z;
+	local gap = o.z - fz;
+	if (gap > DROP_HEIGHT)                                  // dans le vide : chute, arrêtée pile au sol
 	{
 		GROUNDED = false;
 		ZVEL -= GRAVITY * dt;
 		if (ZVEL < -MAX_FALL_SPEED) ZVEL = -MAX_FALL_SPEED;
-		return ZVEL;
+		local floorV = -gap / TICK;
+		return (ZVEL < floorV ? floorV : ZVEL) - VZ_DRIFT * 0.5;
 	}
-	if (gap > 1.0 && ZVEL > -100.0) self.SetAbsOrigin(o - Vector(0, 0, gap));
+	GROUNDED = true;
 	ZVEL = 0.0;
-	return 0.0;
+
+	// grands corps : moyenne devant / derrière si elle est plus haute que le centre (sinon ils s'enfoncent dans un creux)
+	if (GROUND_HALF > 0.0)
+	{
+		local ya = Yaw() / 57.2957795;
+		local gx = cos(ya) * GROUND_HALF, gy = sin(ya) * GROUND_HALF;
+		local sum = 0.0, n = 0;
+		foreach (k in [1.0, -1.0])
+		{
+			local t = FloorAt(o.x + gx * k, o.y + gy * k, o.z, PROBE_UP + GROUND_HALF * 0.7);
+			if (t != null && fabs(t.pos.z - fz) <= GROUND_HALF) { sum += t.pos.z; n++; }
+		}
+		if (n == 2 && sum * 0.5 > fz) fz = sum * 0.5;
+	}
+
+	// sol là où il sera au prochain think : la pente donne la vitesse verticale, l'écart restant est rattrapé en douceur
+	local slope = 0.0;
+	local sp = sqrt(v.x * v.x + v.y * v.y);
+	if (sp > 1.0)
+	{
+		local nx = o.x + v.x * TICK, ny = o.y + v.y * TICK;
+		local a = FloorAt(nx, ny, o.z, PROBE_UP);
+		if (a != null)
+		{
+			local rise = a.pos.z - here.pos.z;
+			if (rise <= CLIMB_MAX && rise >= -DROP_HEIGHT) slope = rise / TICK;
+		}
+	}
+	local err = fz - o.z;
+	SETTLED = fabs(err) < 1.5;
+	local vz = slope + err * 5.0;                           // rattrape l'écart en ~0,2 s
+	if (err > 12.0 && vz < err * 8.0) vz = err * 8.0;       // pieds bien enfoncés : remonte plus vite
+	if (vz > CLIMB_SPEED) vz = CLIMB_SPEED; else if (vz < -MAX_FALL_SPEED) vz = -MAX_FALL_SPEED;
+	if (sp <= 1.0 && fabs(err) < 0.75) vz = 0.0;
+
+	// endroit sûr : posé, en marche, sol net
+	if (now - SAFE_T >= 0.5 && sp > 20.0 && fabs(err) < 8.0 && STUCK_COUNT == 0
+		&& (SAFE_FROM == null || Dist2D(o, SAFE_FROM) > 24.0))
+	{
+		SAFE_FROM = o;
+		SAFE_T = now;
+		SAFE.push(Vector(o.x, o.y, here.pos.z + 1.0));
+		if (SAFE.len() > 6) SAFE.remove(0);
+	}
+	if (vz == 0.0 && VZ_DRIFT > -1.0) return 0.0;
+	return vz - VZ_DRIFT * 0.5;
+}
+
+function PlaceAt(p)
+{
+	RESCUES++;
+	ZVEL = 0.0;
+	GROUNDED = true;
+	local o = self.GetOrigin();
+	self.SetAbsOrigin(p);
+	if (DEBUG) printl("[npc_v2] " + self.GetName() + " : " + o + " -> " + p);
+}
+
+// la boîte de collision tient-elle à cet endroit (pas dans le décor) ?
+function FitsAt(p)
+{
+	local t = { start = p, end = p + Vector(0, 0, 1), hullmin = HULL_MINS, hullmax = HULL_MAXS, mask = MASK_GROUND, ignore = self };
+	TraceHull(t);
+	return t.fraction >= 1.0 || (("enthit" in t) && t.enthit != null && t.enthit.IsValid() && ::NV2_Transparent(t.enthit));
+}
+
+// coincé dans le décor : dernier endroit où il marchait, sinon la place libre la plus proche autour de lui
+function Unstick(pos)
+{
+	while (SAFE.len() > 0)
+	{
+		local p = SAFE.pop();
+		if (Dist2D(p, pos) > 24.0 && FitsAt(p)) { PlaceAt(p); return true; }
+	}
+	local a0 = (ENEMY != null) ? atan2(ENEMY.GetOrigin().y - pos.y, ENEMY.GetOrigin().x - pos.x) : 0.0;
+	foreach (r in [32.0, 64.0, 112.0, 176.0])
+		for (local i = 0; i < 8; i++)
+		{
+			local a = a0 + ((i % 2 == 0) ? 1 : -1) * ((i + 1) / 2) * 0.7853982;
+			local t = FloorAt(pos.x + cos(a) * r, pos.y + sin(a) * r, pos.z, PROBE_UP);
+			if (t == null || fabs(t.pos.z - pos.z) > 48.0) continue;
+			local p = t.pos + Vector(0, 0, 1);
+			if (FitsAt(p)) { PlaceAt(p); return true; }
+		}
+	return false;
 }
 
 function CheckStuck(now, moveDir)
 {
-	if (now < STUCK_NEXT) return;
+	// chemin réellement parcouru, think par think : un demi-tour de la cible ne passe plus pour un blocage
 	local pos = self.GetOrigin();
+	if (STUCK_LAST != null) STUCK_PATH += Dist2D(pos, STUCK_LAST);
+	STUCK_LAST = pos;
+	if (moveDir == null) STUCK_POS = null;                  // arrêté sur sa cible : on ne mesure pas
+	if (now < STUCK_NEXT) return;
 	if (STUCK_POS != null && WANT_SPEED > 0.0 && RECOIL.Length() < 1.0)
 	{
-		local moved = Dist2D(pos, STUCK_POS);
+		local moved = STUCK_PATH;
 		local expected = WANT_SPEED * STUCK_CHECK;
+		if (STUCK_FROM != null) { local far = Dist2D(pos, STUCK_FROM); if (far > STUCK_FAR) STUCK_FAR = far; }
 		if (moved < expected * STUCK_RATIO)
 		{
+			if (STUCK_COUNT == 0) { STUCK_FROM = pos; STUCK_FAR = 0.0; }
 			STUCK_COUNT++;
 			if (STUCK_COUNT >= STUCK_GIVEUP)
 			{
 				STUCK_COUNT = 0;
-				ENEMY = null;
-				LAST_SEEN_POS = null;
-				SetState(ST_IDLE);
-				NEXT_LOOK = now + 1.0;
 				PATROL_GOAL = null;
 				PATROL_WAIT_UNTIL = now + 0.5;
+				// même les pas de côté ne le font pas bouger : il est dans le décor -> dernier endroit libre.
+				// Sinon (cible derrière un mur) il garde sa cible et continue d'essayer, d'un côté puis de l'autre.
+				if (STUCK_FAR < STUCK_DEAD_DIST && Unstick(pos)) pos = self.GetOrigin();
 			}
 			else if (moveDir != null)
 			{
 				STUCK_SIDE = -STUCK_SIDE;
 				SIDESTEP_DIR = Vector(-moveDir.y * STUCK_SIDE, moveDir.x * STUCK_SIDE, 0);
-				SIDESTEP_UNTIL = now + STUCK_SIDESTEP_TIME;
+				// chaque essai dure plus longtemps : contourne un obstacle plus large que lui
+				SIDESTEP_UNTIL = now + STUCK_SIDESTEP_TIME * (1.0 + STUCK_COUNT * 0.35);
 			}
 		}
-		else STUCK_COUNT = 0;
+		else if (now >= SIDESTEP_UNTIL) STUCK_COUNT = 0;
 	}
 	STUCK_POS = pos;
+	STUCK_PATH = 0.0;
+	STUCK_LAST = pos;
 	STUCK_NEXT = now + STUCK_CHECK;
 }
 
@@ -778,8 +954,9 @@ function CheckStuck(now, moveDir)
 // =====================================================================================================================
 function testThink()
 {
-	if (STATE == ST_DEAD || IS_REMOVED) return 99999;
+	if (STATE == ST_DEAD || IS_REMOVED || self == null || !self.IsValid()) return 99999;
 	local now = Time();
+	::NV2_Prune();
 	local dt = now - LAST_THINK;
 	if (dt <= 0.0 || dt > 0.3) dt = TICK;
 	if (dt < 0.01) return TICK;              // appel en plus par la map (RunScriptCode testThink())
@@ -804,7 +981,7 @@ function testThink()
 	}
 
 	// sommeil : au repos, posé, et aucun CT à moins de SLEEP_RADIUS -> immobile, think lent, aucun trait
-	if (STATE == ST_IDLE && ENEMY == null && GROUNDED && !NearHuman(SLEEP_RADIUS))
+	if (STATE == ST_IDLE && ENEMY == null && GROUNDED && SETTLED && !NearHuman(SLEEP_RADIUS))
 	{
 		if (!ASLEEP)
 		{
@@ -814,6 +991,7 @@ function testThink()
 			STILL = true;
 			SetAnim(ANIM_IDLE);
 		}
+		else if (self.GetAbsVelocity().z < -0.02) self.SetAbsVelocity(Vector(0, 0, 0));   // reste de gravité du moteur : pas de lente descente
 		return SLEEP_TICK + RandomFloat(0.0, 0.1);
 	}
 	if (ASLEEP)
@@ -848,7 +1026,7 @@ function ThinkIdle(now, dt)
 	if (now >= NEXT_LOOK)
 	{
 		NEXT_LOOK = now + RandomFloat(LOOK_INTERVAL_MIN, LOOK_INTERVAL_MAX);
-		if (LookForEnemy()) { STOPPED = false; PATROL_GOAL = null; SetState(ST_CHASE); return; }
+		if (LookForEnemy()) { STOPPED = false; PATROL_GOAL = null; SetState(ST_CHASE); ThinkChase(now, dt); return; }
 	}
 	if (!PATROL) { SetAnim(ANIM_IDLE); Drive(null, 0, now, dt); return; }
 	if (HOME == null) HOME = self.GetOrigin();
@@ -959,6 +1137,20 @@ function WanderGoal(pref)
 	return (Dist2D(o, HOME) > PATROL_ARRIVE * 2) ? HOME : null;
 }
 
+// cible qui court : il s'arrête 30 u plus près que d'habitude (les petits vont au contact, les géants non)
+function RunStop() { return (STOP_RADIUS > 36.0) ? STOP_RADIUS - 30.0 : 6.0; }
+
+// point visé devant une cible qui court (de loin seulement, pour lui couper la route)
+function LeadPoint(target, tp, d)
+{
+	local ev = Flat(target.GetAbsVelocity()) * LEAD_TIME;
+	local l = ev.Length();
+	local m = (d - RESUME_RADIUS - 60.0) * 0.5;             // près de la cible : plus d'avance, il va droit dessus
+	if (l < 1.0 || m <= 0.0) return tp;
+	if (l > m) ev = ev * (m / l);
+	return tp + ev;
+}
+
 function ThinkChase(now, dt)
 {
 	if (now >= NEXT_LOOK)
@@ -975,30 +1167,35 @@ function ThinkChase(now, dt)
 	local tp = ENEMY.GetOrigin();
 	local d = Dist2D(my, tp);
 
-	local slot = (ENCIRCLE && d < ENCIRCLE_START) ? ::KV2_SlotFor(self, ENEMY, ENCIRCLE_MIN, SLOT_REFRESH) : null;
+	// hors de portée : droit sur la cible (en visant devant elle si elle court). Contre une cible presque immobile, ils
+	// se répartissent autour d'elle. À portée, plus aucun détour : il avance jusqu'à STOP_RADIUS, ou s'arrête là si
+	// d'autres NPC prennent déjà la place (sinon ils tournaient autour du joueur sans jamais le toucher).
+	RUNNING = Flat(ENEMY.GetAbsVelocity()).Length() > ENCIRCLE_MAX_SPEED;
 	local goal = tp;
-	local arrive = STOP_RADIUS;
-	local resumeR = RESUME_RADIUS;
-	local gd = d;
-	if (slot != null)
+	if (d > RESUME_RADIUS)
 	{
-		local cur = atan2(my.y - tp.y, my.x - tp.x) * 57.2957795;
-		local delta = ::KV2_AngDiff(slot, cur);
-		if (delta > ENCIRCLE_STEP) delta = ENCIRCLE_STEP; else if (delta < -ENCIRCLE_STEP) delta = -ENCIRCLE_STEP;
-		local a = (cur + delta) / 57.2957795;
-		goal = tp + Vector(cos(a) * ENCIRCLE_RADIUS, sin(a) * ENCIRCLE_RADIUS, 0);
-		gd = Dist2D(my, goal);
-		arrive = 16.0;
-		resumeR = 40.0;
+		local slot = null;
+		if (ENCIRCLE && d < ENCIRCLE_START && !RUNNING)
+			slot = ::KV2_SlotFor(self, ENEMY, ENCIRCLE_MIN, SLOT_REFRESH);
+		if (slot != null)
+		{
+			local cur = atan2(my.y - tp.y, my.x - tp.x) * 57.2957795;
+			local delta = ::KV2_AngDiff(slot, cur);
+			if (delta > ENCIRCLE_STEP) delta = ENCIRCLE_STEP; else if (delta < -ENCIRCLE_STEP) delta = -ENCIRCLE_STEP;
+			local a = (cur + delta) / 57.2957795;
+			goal = tp + Vector(cos(a) * ENCIRCLE_RADIUS, sin(a) * ENCIRCLE_RADIUS, 0);
+		}
+		else if (LEAD_TIME > 0.0) goal = LeadPoint(ENEMY, tp, d);
 	}
-
-	if (STOPPED) { if (gd > resumeR) STOPPED = false; }
-	else if (gd < arrive) STOPPED = true;
+	// cible en mouvement : il ne s'arrête pas, il lui colle dessus comme l'original
+	if (RUNNING) STOPPED = (d < RunStop());
+	else if (STOPPED) { if (d > RESUME_RADIUS + 6.0) STOPPED = false; }
+	else if (d < STOP_RADIUS || (d < RESUME_RADIUS && now - CROWD_T < 0.3)) STOPPED = true;
 
 	local dir = null;
 	if (!STOPPED) dir = Steer(goal, CHASE_SPEED);
 	Drive(dir, CHASE_SPEED, now, dt);
-	CheckStuck(now, dir);
+	CheckStuck(now, d > RESUME_RADIUS ? dir : null);       // au contact, piétiner est normal
 
 	if (dir == null || d < STOP_RADIUS * 3.0) FacePos(tp, TURN_RATE, dt);
 	else TurnToYaw(atan2(dir.y, dir.x) * 57.2957795, TURN_RATE, dt);
@@ -1037,14 +1234,17 @@ function ThinkSearch(now, dt)
 	SetAnim(ANIM_RUN);
 }
 
-// --- attaque jouée par la map : on laisse l'animation, on s'arrête (ou on ralentit) et on se tourne vers la cible ---
+// --- attaque jouée par la map : on laisse l'animation, on continue d'avancer et on se tourne vers la cible ---
 function ThinkMapAttack(now, dt)
 {
 	local dir = null;
 	if (ENEMY != null && IsValidEnemy(ENEMY))
 	{
 		local tp = ENEMY.GetOrigin();
-		if (MAP_ATTACK_MOVE > 0.0 && Dist2D(self.GetOrigin(), tp) > STOP_RADIUS) dir = Steer(tp, CHASE_SPEED);
+		local d = Dist2D(self.GetOrigin(), tp);
+		RUNNING = Flat(ENEMY.GetAbsVelocity()).Length() > ENCIRCLE_MAX_SPEED;
+		local stopR = RUNNING ? RunStop() : ((now - CROWD_T < 0.3) ? RESUME_RADIUS : STOP_RADIUS);
+		if (MAP_ATTACK_MOVE > 0.0 && d > stopR) dir = Steer(LEAD_TIME > 0.0 && d > STOP_RADIUS * 1.5 ? LeadPoint(ENEMY, tp, d) : tp, CHASE_SPEED);
 		FacePos(tp, MAP_ATTACK_TURN, dt);
 	}
 	Drive(dir, CHASE_SPEED * MAP_ATTACK_MOVE, now, dt);
@@ -1142,6 +1342,7 @@ function Death()
 {
 	if (STATE == ST_DEAD) return;
 	SetState(ST_DEAD);
+	KILLED = true;                                  // vraie mort (hitbox cassée), lu par reward.nut
 	IS_BROKEN = true;
 	ENEMY = null;
 	self.SetAbsVelocity(Vector(0, 0, 0));

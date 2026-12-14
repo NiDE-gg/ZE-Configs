@@ -13,14 +13,14 @@
 //  5. Bilan perso de fin de round (privé) : « This round: 6 enemies slain, 2 assists, $740 earned ».
 //
 // Dernier attaquant / dégâts : OnHealthChanged de la hitbox (OnBreak inutilisable : la map supprime la hitbox avant).
-// Seuls les humains (CT) sont récompensés.
+// Seuls les humains (CT) sont récompensés : ni zombies, ni bots, ni le monde. Un NPC retiré par la map sans avoir été
+// tué (zone fermée, fin de round) ne rapporte rien.
 // =====================================================================================================================
 
 if ("NPCR_Clear" in getroottable()) ::NPCR_Clear();
-// restes d'anciennes versions de l'essai (prime, récap de fin de round) : retirés de la table racine
-foreach (k in ["NPCR_Bounty", "NPCR_Recap"]) if (k in getroottable()) delete getroottable()[k];
 
 ::NPCR <- {
+	// ------------------------------------------------ réglages ------------------------------------------------
 	// gain par NPC tué : points au tableau des scores + argent tiré au hasard entre min et max (multiples de 10)
 	// (andre_ : seul et vie = math_counter de la map ; la récompense part quand son compteur casse andre_Hitbox)
 	VALUES = {
@@ -33,11 +33,28 @@ foreach (k in ["NPCR_Bounty", "NPCR_Recap"]) if (k in getroottable()) delete get
 		massofsouls_ = { points = 4, min = 80,  max = 160 }
 		beast_       = { points = 4, min = 400, max = 600 }
 	}
-	DEFAULT_VALUE = { points = 4, min = 100, max = 300 }
+	DEFAULT_VALUE = { points = 4, min = 50, max = 120 }      // NPC v2 absent de VALUES
 	ASSIST_MIN   = 30
 	ASSIST_MAX   = 80
+	MODE_GAIN    = 1.5                  // modes marathon et extrême : argent des kills et des assists x 1,5
+	// boss : marathon et extrême seulement. Chaque humain qui l'a touché gagne « money » (message privé).
+	// hits = hitbox à écouter ; end = entité et sortie qui annoncent la mort
+	BOSSES = {
+		eidolon      = { name = "Eidolon",         money = 1250, hits = ["skeleton_guardian_Hitbox", "phase_2_sk_phyxbox"], end = "phase2_sk_death_relay", out = "OnTrigger" }
+		vermisanguis = { name = "Vermisanguis",    money = 1500, hits = ["vermisanguis_Hitbox"],   end = "vermisanguis_Hitbox",   out = "OnBreak" }
+		gundyr       = { name = "Champion Gundyr", money = 1750, hits = ["gundyr_Hitbox"],         end = "gundyr_Hitbox",         out = "OnBreak" }
+		mycelar      = { name = "Mycelar",         money = 2000, hits = ["drowned_warden_Hitbox"], end = "drowned_warden_Hitbox", out = "OnBreak" }
+		vaelthar     = { name = "Vaelthar",        money = 2250, hits = ["x_dragon_Hitbox"],       end = "x_dragon_Hitbox",       out = "OnBreak" }
+		skelvryn     = { name = "Skelvryn",        money = 2500, hits = ["bone_dragon_Hitbox", "bone_dragon_energy_hitbox"], end = "bone_dragon_Hitbox", out = "OnBreak" }
+	}
 	ASSIST_SHARE = 0.05                 // part minimale des dégâts pour compter comme assist
-	FIND_MONEY   = 250
+	FIND_MONEY   = 250                  // livre / relique
+	REWARD_BOTS  = false                // true seulement pour les tests avec des bots
+	SECRET_DELAY = 1.2                  // ligne [SECRET] : délai après le « say » de la map (s)
+	LEVER_DELAY  = 0.2                  // ligne [LEVER] : idem
+	TICK         = 0.1                  // suivi des morts de NPC (s)
+	DEATH_WAIT   = 0.5                  // hitbox disparue sans mort annoncée : attente avant de classer « retiré par la map »
+	HOOK_EVERY   = 1.0                  // recherche des entités à écouter : livres, compteurs, leviers (s)
 	NAMES = {                           // article indéfini (plusieurs par stage) ; mêmes noms que la config BossHP du serveur
 		knight_      = "a Knight"
 		mimic_       = "a Mimic"
@@ -56,13 +73,16 @@ foreach (k in ["NPCR_Bounty", "NPCR_Recap"]) if (k in getroottable()) delete get
 		s1_trueend_counter          = "found the last mystic book and revealed the secret of the Grim Archive"
 		s2_counter_trueending_spawn = "collected the last dragon relic and unlocked the Dragonlords Ruins"
 	}
-	secrets_hooked = {}
 	// leviers d'étape (func_button) : préfixes des noms
 	LEVERS = [ "s1_button", "s2_button", "t_s1_button", "t_s2_button", "s1_underground_path_but" ]
+	// ------------------------------------------------ état ----------------------------------------------------
+	secrets_hooked = {}
 	levers_hooked = {}
-	lever_t = -1.0
+	hook_t  = -100.0
 	stats   = {}                        // joueur -> { kills, assists, money } pour le bilan de fin de round
 	hooked  = {}                        // npc -> suivi (préfixe, dernier attaquant, dégâts par joueur…)
+	boss_hooked = {}                    // entités de boss déjà écoutées
+	boss_by = {}                        // boss -> joueurs qui l'ont touché
 	finds_hooked = {}
 	gt_done = false
 	scores  = {}                        // points -> game_score
@@ -70,12 +90,25 @@ foreach (k in ["NPCR_Bounty", "NPCR_Recap"]) if (k in getroottable()) delete get
 };
 
 // --------------------------------------------------------------------------------------------------------- outils
+// humain vivant ou mort de l'équipe CT ; les bots ne comptent pas, sauf REWARD_BOTS
 ::NPCR_Human <- function(p)
 {
-	return p != null && p.IsValid() && p.GetClassname() == "player" && p.GetTeam() == 3;
+	if (p == null || !p.IsValid() || p.GetClassname() != "player" || p.GetTeam() != 3) return false;
+	return ::NPCR.REWARD_BOTS || !IsPlayerABot(p);
 }
 
-::NPCR_Name <- function(p) { return NetProps.GetPropString(p, "m_szNetname"); }
+// nom affichable : sans caractère de contrôle (couleurs) ni « % » (lu comme un code par le tchat)
+::NPCR_Name <- function(p)
+{
+	local n = NetProps.GetPropString(p, "m_szNetname"), out = "";
+	for (local i = 0; i < n.len(); i++)
+	{
+		local c = n[i];
+		if (c >= 0 && c < 32) continue;
+		out += (c == '%') ? " " : c.tochar();
+	}
+	return (out == "") ? "A player" : out;
+}
 
 ::NPCR_Give <- function(p, money, points)
 {
@@ -101,13 +134,21 @@ foreach (k in ["NPCR_Bounty", "NPCR_Recap"]) if (k in getroottable()) delete get
 	S[p][key] += n;
 }
 
-::NPCR_Rand <- function(a, b) { return RandomInt(a / 10, b / 10) * 10; }   // multiples de 10
+// gain au hasard entre a et b, multiple de 10 ; augmenté dans les modes marathon et extrême
+::NPCR_Mode <- function() { return (("MARA" in getroottable()) && ::MARA.active) || (("EXTR_ON" in getroottable()) && ::EXTR_ON); }
+::NPCR_Rand <- function(a, b)
+{
+	local g = RandomInt(a / 10, b / 10);
+	if (::NPCR_Mode()) g = (g * ::NPCR.MODE_GAIN + 0.5).tointeger();
+	return g * 10;
+}
 
 // --------------------------------------------------------------------------------------------------------- kills
 ::NPCR_OnDeath <- function(npc, t)
 {
 	local R = ::NPCR;
 	local what = (t.prefix in R.NAMES) ? R.NAMES[t.prefix] : "an enemy";
+	if (!t.scope.KILLED) return;                               // retiré par la map sans être tué : rien
 	local killer = ::NPCR_Human(t.last) ? t.last : null;
 
 	if (killer != null)
@@ -142,27 +183,86 @@ foreach (k in ["NPCR_Bounty", "NPCR_Recap"]) if (k in getroottable()) delete get
 	local h = sc.HITBOX;
 	h.ValidateScriptScope();
 	local hs = h.GetScriptScope();
+	local first = !("NPCR_Hit" in hs);                          // script rechargé dans le round : sortie déjà branchée
 	hs.NPCR_NPC <- npc;
 	hs.NPCR_Hit <- function()                                   // appelée dans le scope de la hitbox
 	{
 		if (!(NPCR_NPC in ::NPCR.hooked)) return;
 		local t = ::NPCR.hooked[NPCR_NPC];
-		local hp = self.GetHealth();
+		// coup fatal : la sortie arrive après la casse, la hitbox n'existe plus -> il a enlevé toute la vie restante
+		local hp = (self != null && self.IsValid()) ? self.GetHealth() : 0;
+		if (hp < 0) hp = 0;
 		local d = t.hp - hp;
 		t.hp = hp;
-		if (activator == null || !activator.IsValid() || activator.GetClassname() != "player") return;
+		if (!::NPCR_Human(activator)) return;                   // zombie, bot, monde : ni kill ni part des dégâts
 		t.last = activator;
 		if (d > 0) t.dmg[activator] <- ((activator in t.dmg) ? t.dmg[activator] : 0.0) + d;
 	};
-	h.ConnectOutput("OnHealthChanged", "NPCR_Hit");
-	::NPCR.hooked[npc] <- { prefix = sc.NAME_PREFIX, last = null, hitbox = h, scope = sc, hp = h.GetHealth(), dmg = {} };
+	if (first) h.ConnectOutput("OnHealthChanged", "NPCR_Hit");
+	::NPCR.hooked[npc] <- { prefix = sc.NAME_PREFIX, last = null, hitbox = h, scope = sc, hp = h.GetHealth(), dmg = {}, gone_t = -1.0 };
 }
 
 ::NPCR_IsDead <- function(npc, t)
 {
-	if (!npc.IsValid() || !t.hitbox.IsValid()) return true;
-	local sc = t.scope;
-	return ("STATE" in sc) && ("ST_DEAD" in sc) && sc.STATE == sc.ST_DEAD;
+	if (t.scope.KILLED) return true;
+	if (npc.IsValid() && t.hitbox.IsValid()) return false;
+	// hitbox cassée : le Death() de la map arrive au frame suivant -> on lui laisse DEATH_WAIT avant de conclure
+	if (t.gone_t < 0.0) t.gone_t = Time();
+	return Time() - t.gone_t >= ::NPCR.DEATH_WAIT || Time() < t.gone_t;
+}
+
+// --------------------------------------------------------------------------------------------------------- boss
+::NPCR_HookBosses <- function()
+{
+	local R = ::NPCR;
+	if (!::NPCR_Mode()) return;
+	foreach (id, b in R.BOSSES)
+	{
+		foreach (n in b.hits)
+		{
+			local h = null;
+			while ((h = Entities.FindByName(h, n)) != null)     // Skelvryn a deux hitbox du même nom
+			{
+				if (h in R.boss_hooked) continue;
+				R.boss_hooked[h] <- true;
+				h.ValidateScriptScope();
+				local hs = h.GetScriptScope();
+				hs.NPCR_BID <- id;
+				hs.NPCR_BossHit <- function()                   // appelée dans le scope de la hitbox
+				{
+					if (!::NPCR_Human(activator)) return;
+					if (!(NPCR_BID in ::NPCR.boss_by)) ::NPCR.boss_by[NPCR_BID] <- {};
+					::NPCR.boss_by[NPCR_BID][activator] <- true;
+				};
+				h.ConnectOutput("OnHealthChanged", "NPCR_BossHit");
+			}
+		}
+		// mort : une sortie de plus à côté de celles de la map (elle part même si la hitbox est déjà supprimée) ; une
+		// hitbox sans aucune sortie n'est pas celle qui tue le boss
+		local key = "end_" + id, e = null;
+		if (key in R.boss_hooked) continue;
+		while ((e = Entities.FindByName(e, b.end)) != null)
+		{
+			if (EntityOutputs.GetNumElements(e, b.out) <= 0) continue;
+			R.boss_hooked[key] <- true;
+			EntityOutputs.AddOutput(e, b.out, "npcr_manager", "RunScriptCode", "::NPCR_BossDead(`" + id + "`)", 0.5, 1);
+			break;
+		}
+	}
+}
+
+::NPCR_BossDead <- function(id)
+{
+	local R = ::NPCR;
+	if (!(id in R.boss_by)) return;
+	local b = R.BOSSES[id], who = R.boss_by[id];
+	delete R.boss_by[id];
+	foreach (p, x in who)
+	{
+		if (!::NPCR_Human(p)) continue;                         // parti, ou devenu zombie entre-temps
+		::NPCR_Give(p, b.money, 0);
+		ClientPrint(p, 3, "\x07DFCE34[BOSS]\x07C4C9CF You helped defeat\x07B33A3A " + b.name + "\x07C4C9CF and earned\x0740FF3D $" + b.money);
+	}
 }
 
 // --------------------------------------------------------------------------------------------------------- trouvailles
@@ -178,11 +278,12 @@ foreach (k in ["NPCR_Bounty", "NPCR_Recap"]) if (k in getroottable()) delete get
 		if (e == null) continue;
 		R.finds_hooked[name] <- true;
 		e.ValidateScriptScope();
+		local first = !("NPCR_Found" in e.GetScriptScope());
 		e.GetScriptScope().NPCR_Found <- function()             // appelée dans le scope du trigger
 		{
 			if (::NPCR_Human(activator)) ::NPCR_Give(activator, ::NPCR.FIND_MONEY, 0);
 		};
-		e.ConnectOutput("OnStartTouch", "NPCR_Found");
+		if (first) e.ConnectOutput("OnStartTouch", "NPCR_Found");
 	}
 }
 
@@ -205,13 +306,14 @@ foreach (k in ["NPCR_Bounty", "NPCR_Recap"]) if (k in getroottable()) delete get
 		R.secrets_hooked[name] <- true;
 		e.ValidateScriptScope();
 		local es = e.GetScriptScope();
+		local first = !("NPCR_Secret" in es);
 		es.NPCR_SNAME <- name;
 		es.NPCR_Secret <- function()                            // appelée dans le scope du compteur
 		{
 			if (!::NPCR_Human(activator) || ::NPCR.mgr == null || !::NPCR.mgr.IsValid()) return;
-			EntFireByHandle(::NPCR.mgr, "RunScriptCode", "::NPCR_SecretMsg(activator, \"" + NPCR_SNAME + "\")", 1.2, activator, activator);
+			EntFireByHandle(::NPCR.mgr, "RunScriptCode", "::NPCR_SecretMsg(activator, \"" + NPCR_SNAME + "\")", ::NPCR.SECRET_DELAY, activator, activator);
 		};
-		e.ConnectOutput("OnHitMax", "NPCR_Secret");
+		if (first) e.ConnectOutput("OnHitMax", "NPCR_Secret");
 	}
 }
 
@@ -250,13 +352,17 @@ foreach (k in ["NPCR_Bounty", "NPCR_Recap"]) if (k in getroottable()) delete get
 		R.levers_hooked[e] <- ok;
 		if (!ok) continue;
 		e.ValidateScriptScope();
+		local first = !("NPCR_Lever" in e.GetScriptScope());
+		e.GetScriptScope().NPCR_LDONE <- false;
 		e.GetScriptScope().NPCR_Lever <- function()           // appelée dans le scope du bouton
 		{
+			if (NPCR_LDONE) return;                             // un seul message par levier et par round (anti-spam)
 			if (!::NPCR_Human(activator) || ::NPCR.mgr == null || !::NPCR.mgr.IsValid()) return;
+			NPCR_LDONE = true;
 			// un peu après le « say » de la map (délai 0) pour s'afficher juste en dessous
-			EntFireByHandle(::NPCR.mgr, "RunScriptCode", "::NPCR_LeverMsg(activator)", 0.2, activator, activator);
+			EntFireByHandle(::NPCR.mgr, "RunScriptCode", "::NPCR_LeverMsg(activator)", ::NPCR.LEVER_DELAY, activator, activator);
 		};
-		e.ConnectOutput("OnPressed", "NPCR_Lever");
+		if (first) e.ConnectOutput("OnPressed", "NPCR_Lever");
 	}
 }
 
@@ -266,7 +372,7 @@ foreach (k in ["NPCR_Bounty", "NPCR_Recap"]) if (k in getroottable()) delete get
 {
 	foreach (p, s in ::NPCR.stats)
 	{
-		if (p == null || !p.IsValid()) continue;
+		if (p == null || !p.IsValid() || (s.kills == 0 && s.assists == 0 && s.money == 0)) continue;
 		ClientPrint(p, 3, "\x07DFCE34[ROUND]\x07C4C9CF This round:\x07FFFFFF " + s.kills + "\x07C4C9CF "
 			+ (s.kills == 1 ? "enemy" : "enemies") + " slain,\x07FFFFFF " + s.assists + "\x07C4C9CF "
 			+ (s.assists == 1 ? "assist" : "assists") + "," + "\x0740FF3D $" + s.money + "\x07C4C9CF earned");
@@ -291,8 +397,9 @@ if (!("NPCR_EV_ROUND" in getroottable()))
 	R.gt_done = true;
 	e.GetScriptScope().ClientPrint <- function(p, dest, msg)
 	{
-		if (::NPCR_Human(activator) && typeof msg == "string")
-			msg = ::NPCR_NameMsg(msg, ::NPCR_Name(activator));
+		local who = ("activator" in this) ? activator : null;   // appelé hors d'une sortie de la map : pas d'activator
+		if (::NPCR_Human(who) && typeof msg == "string")
+			msg = ::NPCR_NameMsg(msg, ::NPCR_Name(who));
 		::ClientPrint(p, dest, msg);
 	};
 }
@@ -306,7 +413,7 @@ if (!("NPCR_EV_ROUND" in getroottable()))
 		{
 			if (npc == null || !npc.IsValid() || (npc in R.hooked)) continue;
 			local sc = npc.GetScriptScope();
-			if (sc == null || !("NAME_PREFIX" in sc) || !("HITBOX" in sc)) continue;
+			if (sc == null || !("NAME_PREFIX" in sc) || !("HITBOX" in sc) || !("KILLED" in sc)) continue;
 			if (sc.HITBOX == null || !sc.HITBOX.IsValid()) continue;
 			if (("STATE" in sc) && sc.STATE == sc.ST_DEAD) continue;
 			::NPCR_Hook(npc, sc);
@@ -315,11 +422,17 @@ if (!("NPCR_EV_ROUND" in getroottable()))
 	foreach (npc, t in R.hooked) if (::NPCR_IsDead(npc, t)) gone.push(npc);
 	foreach (npc in gone) { ::NPCR_OnDeath(npc, R.hooked[npc]); delete R.hooked[npc]; }
 
-	::NPCR_HookFinds();
-	::NPCR_HookSecrets();
-	::NPCR_HookGlobalText();
-	if (Time() - R.lever_t >= 1.0) { R.lever_t = Time(); ::NPCR_HookLevers(); }   // boutons de templates : revus chaque seconde
-	return 0.1;
+	local now = Time();
+	if (now < R.hook_t || now - R.hook_t >= R.HOOK_EVERY)       // entités de templates : revues chaque seconde
+	{
+		R.hook_t = now;
+		::NPCR_HookFinds();
+		::NPCR_HookSecrets();
+		::NPCR_HookGlobalText();
+		::NPCR_HookLevers();
+		::NPCR_HookBosses();
+	}
+	return R.TICK;
 }
 
 ::NPCR_Clear <- function()

@@ -122,6 +122,8 @@ item_holy <- "\x074F6BDA[ITEM]\x07E0D79B A player has picked up holy heal";
 item_bow <- "\x074F6BDA[ITEM]\x07E0D79B A player has picked up bow";
 
 item_exp_bow <- "\x074F6BDA[ITEM]\x07E0D79B A player has picked up explosive bow";
+// la map appelle ce message « item_bow_exp » (OnPlayerPickup de l'arc explosif) : sans cette ligne, il ne s'affichait pas
+item_bow_exp <- item_exp_bow;
 
 item_ice_bow <- "\x074F6BDA[ITEM]\x07E0D79B A player has picked up ice bow";
 
