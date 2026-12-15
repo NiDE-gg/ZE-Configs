@@ -45,7 +45,7 @@
 ::luff_ff_fix_viewmodel_hide <- true;					//set this to true to force-hide the predicted_viewmodel for players
 ::luff_ff_fix_weapon_kill <- true;						//set this to true to force-kill weapons for players
 ::luff_ff_fix_disable_flashlight <- true;				//set this to 'true' to run a tick to disable flashlights via EntFire("player","AddOutputs","effects 0",0.00,null);
-::luff_ff_fix_disable_flashlight_rate <- 0.01;			//tickrate of above, should probably be good with 0.01s to keep it as fast/clear of flashlights as possible
+::luff_ff_fix_disable_flashlight_rate <- 0.10;			//tickrate of above (CS:S: 0.10, it only fires for players whose flashlight is on)
 ::luff_ff_fix_invisible_models <- true;					//set to 'true' to force all players to use invisible models during the stage
 ::luff_ff_fix_late_forgive <- false;					//set to 'true' to forgive humans who are late to boss/etc, else slay them (set to 'false' to prevent them from afking in spawn)
 ::luff_ff_fix_start_at_boss <- false;					//set to 'true' to start the players directly at the bossfight, could be more fast-paced if people are getting bored
@@ -59,6 +59,69 @@
 
 
 
+
+//=================== CS:S PORT HELPERS ===================\\
+printl("[LFF CSS] finalfuntasy_manager_patched_css.nut loaded (museum fix2)");
+//CS:S: the character knife stays in the player's hand the whole stage, so its viewmodel has to be hidden.
+//The "DisableDraw" *input* the CS:GO script used doesn't do it in CS:S, the script functions SetDrawEnabled() /
+//DisableDraw() do. Every way is tried until the viewmodel really has EF_NODRAW (32).
+::LffCssVmIs <- function(vm, draw)
+{
+	try { return ((NetProps.GetPropInt(vm, "m_fEffects") & 32) != 0) == !draw; }
+	catch (e) { return false; }
+}
+::LffCssVmDraw <- function(vm, draw)
+{
+	if (vm == null || !vm.IsValid()) return false;
+	if (::LffCssVmIs(vm, draw)) return false;
+	try { vm.SetDrawEnabled(draw); } catch (e) {}
+	if (::LffCssVmIs(vm, draw)) return true;
+	try { if (draw) vm.EnableDraw(); else vm.DisableDraw(); } catch (e) {}
+	if (::LffCssVmIs(vm, draw)) return true;
+	try
+	{
+		local fx = NetProps.GetPropInt(vm, "m_fEffects");
+		NetProps.SetPropInt(vm, "m_fEffects", draw ? (fx & ~32) : (fx | 32));
+	}
+	catch (e) {}
+	if (::LffCssVmIs(vm, draw)) return true;
+	EntFireByHandle(vm, draw ? "EnableDraw" : "DisableDraw", "", 0.00, null, null);
+	return true;
+}
+//one player's viewmodels (m_hViewModel)
+::LffCssViewmodelDraw <- function(h, draw)
+{
+	for (local i = 0; i < 2; i++)
+	{
+		local vm = null;
+		try { vm = NetProps.GetPropEntityArray(h, "m_hViewModel", i); } catch (e) { return; }
+		::LffCssVmDraw(vm, draw);
+	}
+}
+//every viewmodel entity in the map, under either class name; returns how many it found
+::LffCssAllViewmodelsDraw <- function(draw)
+{
+	local n = 0;
+	foreach (cls in ["predicted_viewmodel", "viewmodel"])
+	{
+		local vm = null;
+		while ((vm = Entities.FindByClassname(vm, cls)) != null) { n++; ::LffCssVmDraw(vm, draw); }
+	}
+	return n;
+}
+//SetAngles() on a player only turns the model in CS:S, not the camera; SnapEyeAngles() turns the camera.
+//Falls back to SetAngles() if this server's VScript has no SnapEyeAngles.
+::LffCssSetView <- function(h, x, y, z)
+{
+	if (!("LFF_CSS_SNAP" in getroottable()))
+	{
+		try { h.SnapEyeAngles(QAngle(x, y, z)); ::LFF_CSS_SNAP <- true; return; }
+		catch (e) { ::LFF_CSS_SNAP <- false; }
+	}
+	if (::LFF_CSS_SNAP) h.SnapEyeAngles(QAngle(x, y, z));
+	else h.SetAngles(x, y, z);
+}
+//=========================================================\\
 
 ::luff_ff_tickrate <- 0.05;						//how fast to tick player-angles + predicted_viewmodel hide + kill weapons
 ::luff_ff_character_tickrate <- 0.10;			//how fast to tick visual character-animations/states
@@ -110,6 +173,7 @@ viewangles <- Vector(-2,0,0);
 stageorigin <- Vector();
 bossarena_origin <- Vector();
 ticking <- true;
+lff_css_started <- false;	//CS:S: true once StartMainFF() ran this round
 enemyhpadd <- 0;
 enemyhpaddboss <- 0;
 bossreward <- true;
@@ -155,18 +219,20 @@ function RoundStartInitStuff()
 }
 function StartMainFF()
 {
+	lff_css_started = true;			//CS:S
+	::LFF_CSS_RUNNING <- true;		//CS:S: cleared by End(); still true at the next round start = round ended mid-stage
 	printl("SHIT STARTED!2")
 	printl("SHIT STARTED!2")
 	printl("SHIT STARTED!2")
-	EntFireByHandle(self,"CallScriptFunction","Tick",0.05,null,null);
-	EntFireByHandle(self,"CallScriptFunction","TickFlashlightDisable",::luff_ff_fix_disable_flashlight_rate,null,null);
-	EntFireByHandle(self,"CallScriptFunction","TickWeaponKiller",3.00,null,null);
-	EntFireByHandle(self,"CallScriptFunction","Start2",0.10,null,null);
-	EntFireByHandle(self,"CallScriptFunction","TickFallDownTrig",0.50,null,null);
+	EntFireByHandle(self,"RunScriptCode"," Tick(); ",0.05,null,null);
+	EntFireByHandle(self,"RunScriptCode"," TickFlashlightDisable(); ",::luff_ff_fix_disable_flashlight_rate,null,null);
+	EntFireByHandle(self,"RunScriptCode"," TickWeaponKiller(); ",3.00,null,null);
+	EntFireByHandle(self,"RunScriptCode"," Start2(); ",0.10,null,null);
+	EntFireByHandle(self,"RunScriptCode"," TickFallDownTrig(); ",0.50,null,null);
 	EntFire("tonemap_softserve","SetBloomScale","0",0.00,null);
-	EntFire("Console","Command","sv_disable_radar 1",0.00,null);
+	//EntFire("Console","Command","sv_disable_radar 1",0.00,null);	//CS:S: no such cvar
 	EntFire("stage_lff_template","ForceSpawn","",0.00,null);
-	EntFireByHandle(self,"CallScriptFunction","TickPickCharacter",0.10,null,null);
+	EntFireByHandle(self,"RunScriptCode"," TickPickCharacter(); ",0.10,null,null);
 	EntFire("lff_moveplat_*","Open","",RandomFloat(2.00,7.00),null);
 	EntFire("lff_moveelevator","Open","",RandomFloat(2.00,7.00),null);
 	EntFire("lff_music_1","PlaySound","",3.00,null);
@@ -214,7 +280,7 @@ function StartMainFF()
 		enemyhpadd += (0.00+enemy_hpadd_each_player);
 		enemyhpaddboss += (0.00+enemy_hpadd_each_playerboss);
 		h.__KeyValueFromString("targetname","iii_lff_nocharacter");
-		h.SetAngles(0,0,0);
+		::LffCssSetView(h,0,0,0);
 		EntFireByHandle(h,"AddOutput","gravity 1.00",0.00,null,null);
 		h.ValidateScriptScope();
 		local sc = h.GetScriptScope();
@@ -233,7 +299,7 @@ function Start2()
 	enemy_maker1 = Entities.FindByName(null,"s_lff_enemy1_maker");
 	enemy_maker2 = Entities.FindByName(null,"s_lff_enemy2_maker");
 	enemy_maker3 = Entities.FindByName(null,"s_lff_enemy3_maker");
-	EntFireByHandle(self,"CallScriptFunction","TickEnemySpawns",0.50,null,null);
+	EntFireByHandle(self,"RunScriptCode"," TickEnemySpawns(); ",0.50,null,null);
 	hiteffect = Entities.FindByName(null,"s_lff_hiteffect_maker");
 	if(sephlaser_sephkilltime==null)
 	{
@@ -248,7 +314,7 @@ function Start2()
 function TickEnemySpawns()
 {
 	if(enemy_spawns.len()<=0)return;
-	EntFireByHandle(self,"CallScriptFunction","TickEnemySpawns",0.10,null,null);
+	EntFireByHandle(self,"RunScriptCode"," TickEnemySpawns(); ",0.10,null,null);
 	local type = enemy_spawns[0];
 	enemy_spawns.remove(0);
 	local spos = stageorigin+enemy_spawns[0]+Vector(0,0,960);
@@ -260,7 +326,7 @@ function TickEnemySpawns()
 function TickFallDownTrig()
 {
 	if(!ticking)return;
-	EntFireByHandle(self,"CallScriptFunction","TickFallDownTrig",0.50,null,null);
+	EntFireByHandle(self,"RunScriptCode"," TickFallDownTrig(); ",0.50,null,null);
 	EntFire("lff_falldowntrigger","Disable","",0.00,null);
 	EntFire("lff_falldowntrigger","Enable","",0.02,null);
 	EntFire("lff_falldowntrigger","Enable","",0.05,null);
@@ -269,8 +335,9 @@ function TickFallDownTrig()
 function End()
 {
 	ticking = false;
+	::LFF_CSS_RUNNING <- false;		//CS:S
 	::luff_ff_fix_disable_flashlight = false;
-	EntFire("Console","Command","sv_disable_radar 0",0.00,null);
+	//EntFire("Console","Command","sv_disable_radar 0",0.00,null);	//CS:S: no such cvar
 	EntFire("tonemap_softserve","UseDefaultBloomScale","",0.00,null);
 	EntFire("tonemap_softserve","UseDefaultAutoExposure","",0.00,null);
 	EntFire("lff*","Kill","",0.00,null);
@@ -280,12 +347,10 @@ function End()
 	EntFire("stage_lff_tp_out_winner","Enable","",0.50,null);
 	if(::luff_ff_tpforgive_losing_humans)EntFire("stage_lff_tp_out_humanall","Enable","",0.60,null);
 	EntFire("stage_lff_tp_out","Enable","",0.70,null);
-	EntFire("predicted_viewmodel","EnableDraw","",0.00,null);
-	EntFire("predicted_viewmodel","EnableDraw","",0.50,null);
 	local ii_equip = 0.05;
 	local h=null;while(null!=(h=Entities.FindByClassname(h,"player")))
 	{
-		h.SetAngles(0,0,0);
+		::LffCssSetView(h,0,0,0);
 		h.__KeyValueFromString("targetname","iii_lff_nocharacter");
 		EntFireByHandle(h,"AddOutput","gravity 1.00",0.00,null,null);
 		if(h.GetTeam()==2)EntFireByHandle(h,"AddOutput","health 5000",0.00,null,null);
@@ -302,11 +367,12 @@ function End()
 				else h.SetModel(sc.lff_pmodel);
 			}
 		}
-		NetProps.GetPropEntityArray(h, "m_hViewModel", 1) //CS:S FIX KNIFE
+		::LffCssViewmodelDraw(h, true);	//CS:S FIX KNIFE (show the viewmodel again)
+		EntFireByHandle(self,"RunScriptCode"," if(activator!=null&&activator.IsValid())::LffCssViewmodelDraw(activator,true); ",0.50,h,null);
 		EntFireByHandle(h,"AddOutput","rendermode 0",0.00,null,null);//#####FIX_PATCHED
 		EntFireByHandle(h,"AddOutput","rendermode 0",0.10,null,null);//#####FIX_PATCHED
 		EntFireByHandle(h,"AddOutput","rendermode 0",1.00,null,null);//#####FIX_PATCHED
-		EntFireByHandle(self,"CallScriptFunction","EndWeaponEquip",ii_equip,h,null);
+		EntFireByHandle(self,"RunScriptCode"," EndWeaponEquip(); ",ii_equip,h,null);
 		ii_equip += 0.05;
 	}
 }
@@ -339,7 +405,7 @@ function ReachedReactor()
 }
 function ReachedBoss()
 {
-	EntFireByHandle(self,"CallScriptFunction","StartBoss",::luff_ff_boss_start_delay,null,null);
+	EntFireByHandle(self,"RunScriptCode"," StartBoss(); ",::luff_ff_boss_start_delay,null,null);
 	EntFire("Console","Command","say ***YOU HAVE REACHED THE REACTOR CORE***",0.00,null);
 	EntFire("Console","Command","say ***PLANTING BOMB...***",1.00,null);
 }
@@ -368,8 +434,8 @@ function StartBoss()
 	EntFireByHandle(self,"RunScriptCode"," idleanim = 2; ",4.20,null,null);
 	EntFire("lff_boss_touch_trig","FireUser3","",boss_auto_defeat_time,null);
 	EntFireByHandle(self,"RunScriptCode"," bossreward = false; ",boss_auto_defeat_time-0.10,null,null);
-	EntFireByHandle(self,"CallScriptFunction","RunBossAttack",RandomFloat(8.00,10.00),null,null);
-	EntFireByHandle(self,"CallScriptFunction","BossMove",RandomFloat(8.00,15.00),null,null);
+	EntFireByHandle(self,"RunScriptCode"," RunBossAttack(); ",RandomFloat(8.00,10.00),null,null);
+	EntFireByHandle(self,"RunScriptCode"," BossMove(); ",RandomFloat(8.00,15.00),null,null);
 	bosshandle = Entities.FindByName(null,"lff_boss_sprite");
 	bosspos = bosshandle.GetOrigin()+Vector(-296,0,0);
 	bosslaser_maker = Entities.FindByName(null,"s_lff_bosslaser_maker");
@@ -390,7 +456,7 @@ function RunBossAttack()
 	if(!boss_attack_attackable)
 	{
 		EntFire("lff_boss_sprite","Open","",0.00,null);
-		EntFireByHandle(self,"CallScriptFunction","RunBossAttack",RandomFloat(4.00,6.00),null,null);
+		EntFireByHandle(self,"RunScriptCode"," RunBossAttack(); ",RandomFloat(4.00,6.00),null,null);
 	}
 	else
 	{
@@ -402,7 +468,7 @@ function RunBossAttack()
 		if(rand==5)rand = RandomInt(1,5+minionrand);
 		if(rand==1)
 		{
-			EntFireByHandle(self,"CallScriptFunction","RunBossAttack",RandomFloat(7.00,9.00),null,null);
+			EntFireByHandle(self,"RunScriptCode"," RunBossAttack(); ",RandomFloat(7.00,9.00),null,null);
 			EntFire("lff_boss_mover_up","Open","",0.00,null);
 			EntFire("lff_boss_mover_up","Close","",8.00,null);
 			local rev = 32.8;
@@ -421,23 +487,23 @@ function RunBossAttack()
 		}
 		else if(rand==2)
 		{
-			EntFireByHandle(self,"CallScriptFunction","RunBossAttack",RandomFloat(1.80,2.00),null,null);
+			EntFireByHandle(self,"RunScriptCode"," RunBossAttack(); ",RandomFloat(1.80,2.00),null,null);
 			for(local i=0.01;i<2.00;i+=0.30)
 			{
-				EntFireByHandle(self,"CallScriptFunction","FireBossMissile",i,null,null);
+				EntFireByHandle(self,"RunScriptCode"," FireBossMissile(); ",i,null,null);
 			}
 		}
 		else if(rand==3)
 		{
-			EntFireByHandle(self,"CallScriptFunction","RunBossAttack",RandomFloat(1.80,2.00),null,null);
+			EntFireByHandle(self,"RunScriptCode"," RunBossAttack(); ",RandomFloat(1.80,2.00),null,null);
 			for(local i=0.01;i<2.00;i+=0.30)
 			{
-				EntFireByHandle(self,"CallScriptFunction","FireBossGrenade",i,null,null);
+				EntFireByHandle(self,"RunScriptCode"," FireBossGrenade(); ",i,null,null);
 			}
 		}
 		else if(rand==4)
 		{
-			EntFireByHandle(self,"CallScriptFunction","RunBossAttack",RandomFloat(1.80,2.00),null,null);
+			EntFireByHandle(self,"RunScriptCode"," RunBossAttack(); ",RandomFloat(1.80,2.00),null,null);
 			for(local i=0.01;i<2.00;i+=0.30)
 			{
 				EntFireByHandle(self,"RunScriptCode"," FireBossMissile(true); ",i,null,null);
@@ -445,7 +511,7 @@ function RunBossAttack()
 		}
 		else if(rand==5)
 		{
-			EntFireByHandle(self,"CallScriptFunction","RunBossAttack",RandomFloat(2.00,3.00),null,null);
+			EntFireByHandle(self,"RunScriptCode"," RunBossAttack(); ",RandomFloat(2.00,3.00),null,null);
 			for(local i=0.01;i<2.00;i+=0.40)
 			{
 				EntFireByHandle(self,"RunScriptCode",
@@ -456,7 +522,7 @@ function RunBossAttack()
 		}
 		else if(rand==6)
 		{
-			EntFireByHandle(self,"CallScriptFunction","RunBossAttack",RandomFloat(0.50,2.00),null,null);
+			EntFireByHandle(self,"RunScriptCode"," RunBossAttack(); ",RandomFloat(0.50,2.00),null,null);
 			boss_minionspawnrng--;
 			local spos = bossarena_origin+Vector(0,RandomInt(-950,950),0);
 			local type = RandomInt(1,3);
@@ -478,15 +544,15 @@ function BossMove()
 	{
 		EntFire("lff_boss_mover_left","Open","",0.00,null);
 		EntFire("lff_boss_mover_left","Close","",4.50,null);
-		EntFireByHandle(self,"CallScriptFunction","BossMove",RandomFloat(9.50,15.00),null,null);
+		EntFireByHandle(self,"RunScriptCode"," BossMove(); ",RandomFloat(9.50,15.00),null,null);
 	}
 	else if(rand==2)
 	{
 		EntFire("lff_boss_mover_right","Open","",0.00,null);
 		EntFire("lff_boss_mover_right","Close","",4.50,null);
-		EntFireByHandle(self,"CallScriptFunction","BossMove",RandomFloat(9.50,15.00),null,null);
+		EntFireByHandle(self,"RunScriptCode"," BossMove(); ",RandomFloat(9.50,15.00),null,null);
 	}
-	else EntFireByHandle(self,"CallScriptFunction","BossMove",RandomFloat(0.50,5.00),null,null);
+	else EntFireByHandle(self,"RunScriptCode"," BossMove(); ",RandomFloat(0.50,5.00),null,null);
 }
 function FireBossMissile(rand=false)
 {
@@ -570,9 +636,9 @@ function KilledBoss()
 	EntFire("lff_late_tp","Disable","",musdelay+late_tp_end_delay+0.10,null);
 	EntFire("lff_late_tp3","Enable","",musdelay+late_tp_end_delay,null);
 	if(sephlaser_sephkilltime!=null)EntFire("lff_sepiroth_touch_trig","FireUser3","",musdelay+sephlaser_sephkilltime,null);
-	EntFireByHandle(self,"CallScriptFunction","CheckEnd",musdelay+70.20,null,null);
-	EntFireByHandle(self,"CallScriptFunction","FiddleSecretSprite",musdelay+79.90,null,null);
-	EntFireByHandle(self,"CallScriptFunction","End",musdelay+80.50,null,null);
+	EntFireByHandle(self,"RunScriptCode"," CheckEnd(); ",musdelay+70.20,null,null);
+	EntFireByHandle(self,"RunScriptCode"," FiddleSecretSprite(); ",musdelay+79.90,null,null);
+	EntFireByHandle(self,"RunScriptCode"," End(); ",musdelay+80.50,null,null);
 	local timer = Entities.FindByName(null,"lff_bombtimer");
 	timer.__KeyValueFromFloat("x",-1);
 	timer.__KeyValueFromFloat("y",0.10);
@@ -644,7 +710,7 @@ debris_positions <-[Vector(96,-160,1912),
 function TickDebris()
 {
 	if(!debristicking)return;
-	EntFireByHandle(self,"CallScriptFunction","TickDebris",RandomFloat(0.10,0.80),null,null);
+	EntFireByHandle(self,"RunScriptCode"," TickDebris(); ",RandomFloat(0.10,0.80),null,null);
 	if(debris_maker==null)debris_maker = Entities.FindByName(null,"s_lff_debris_maker");
 	debris_maker.SpawnEntityAtLocation(stageorigin+debris_positions[RandomInt(0,debris_positions.len()-1)],Vector());
 	EntFire("i_lff_debris*","Break","",0.00,null);
@@ -674,7 +740,7 @@ function KillSepiroth()
 function TickSepirothLaser()
 {
 	if(!sephlasers)return;
-	EntFireByHandle(self,"CallScriptFunction","TickSepirothLaser",sephlaser_rate,null,null);
+	EntFireByHandle(self,"RunScriptCode"," TickSepirothLaser(); ",sephlaser_rate,null,null);
 	EntFire("lff_sepiroth_laser_"+(sephlaser_chances[RandomInt(0,sephlaser_chances.len()-1)]).tostring(),"ForceSpawn","",0.00,null);
 }
 function SephirothLaserTouched()
@@ -696,7 +762,7 @@ function InitMissile()
 	EntFireByHandle(caller,"Open","",0.01,null,null);
 	EntFireByHandle(caller,"SetSpeed",speed.tointeger().tostring(),0.02,null,null);
 	EntFireByHandle(caller,"SetSpeed",speed.tointeger().tostring(),0.05,null,null);
-	EntFireByHandle(self,"CallScriptFunction","TickMissile",0.02,caller,null);
+	EntFireByHandle(self,"RunScriptCode"," TickMissile(); ",0.02,caller,null);
 	caller.ValidateScriptScope();
 	caller.GetScriptScope().lastpos <- caller.GetOrigin();
 	caller.GetScriptScope().hitplayer <- false;
@@ -714,25 +780,22 @@ function MissileHitPlayer()
 function TickMissile()
 {
 	if(activator==null||!activator.IsValid())return;
-	EntFireByHandle(self,"CallScriptFunction","TickMissile",0.10,activator,null);
+	EntFireByHandle(self,"RunScriptCode"," TickMissile(); ",0.10,activator,null);
 	activator.ValidateScriptScope();
-	local asc = activator.GetScriptScope();
-	if(asc.hitplayer)return;
-	local aorigin = activator.GetOrigin();
-	local up = activator.GetUpVector();
-	local trace = TraceLine(asc.lastpos,aorigin+(up*16),null);
+	if(activator.GetScriptScope().hitplayer)return;
+	local trace = TraceLine(activator.GetScriptScope().lastpos,activator.GetOrigin()+(activator.GetUpVector()*16),null);
 	if(trace < 1.00)
 	{
 		EntFireByHandle(activator,"FireUser4","",0.00,null,null);
-		asc.hitplayer = true;
+		activator.GetScriptScope().hitplayer = true;
 		if(explosion_maker==null)explosion_maker=Entities.FindByName(null,"s_lff_explosion_maker");
 		trace-=0.01;if(trace<=0.01)trace=0.01;
-		local spos = asc.lastpos+(up*
-		((GetDistance(asc.lastpos,aorigin)*trace)));
-		spos.x = aorigin.x;
+		local spos = activator.GetScriptScope().lastpos+(activator.GetUpVector()*
+		((GetDistance(activator.GetScriptScope().lastpos,activator.GetOrigin())*trace)));
+		spos.x = activator.GetOrigin().x;
 		explosion_maker.SpawnEntityAtLocation(spos,Vector());
 	}
-	else asc.lastpos = aorigin;
+	else activator.GetScriptScope().lastpos = activator.GetOrigin();
 }
 function GetDistance(v1,v2){return sqrt((v1.x-v2.x)*(v1.x-v2.x)+(v1.y-v2.y)*(v1.y-v2.y)+(v1.z-v2.z)*(v1.z-v2.z));}
 missile_maker <- null;
@@ -853,7 +916,7 @@ function TouchedBadThingTarget()
 	if(caller.GetMoveParent()==null||!caller.GetMoveParent().IsValid())return;
 	caller.GetMoveParent().ValidateScriptScope();
 	caller.GetMoveParent().GetScriptScope().targetlist.push(activator);
-	EntFireByHandle(self,"CallScriptFunction","TickBadThingTarget",RandomFloat(0.10,5.00),null,caller);
+	EntFireByHandle(self,"RunScriptCode"," TickBadThingTarget(); ",RandomFloat(0.10,5.00),null,caller);
 }
 function GrenadePinPull()
 {
@@ -865,12 +928,12 @@ function TickBadThingTarget()
 	if(caller.FirstMoveChild()==null||!caller.FirstMoveChild().IsValid())return;
 	if(caller.GetScriptScope().dead)return;
 	if(caller.GetPreTemplateName()=="i_lff_enemy2_touchtrigger")
-		EntFireByHandle(self,"CallScriptFunction","TickBadThingTarget",RandomFloat(enemy2_target_rate_min,enemy2_target_rate_max),null,caller);
+		EntFireByHandle(self,"RunScriptCode"," TickBadThingTarget(); ",RandomFloat(enemy2_target_rate_min,enemy2_target_rate_max),null,caller);
 	else
-		EntFireByHandle(self,"CallScriptFunction","TickBadThingTarget",RandomFloat(enemy3_target_rate_min,enemy3_target_rate_max),null,caller);
+		EntFireByHandle(self,"RunScriptCode"," TickBadThingTarget(); ",RandomFloat(enemy3_target_rate_min,enemy3_target_rate_max),null,caller);
 	EntFireByHandle(caller.FirstMoveChild(),"Enable","",0.00,null,null);
 	EntFireByHandle(caller.FirstMoveChild(),"Disable","",0.06,null,null);
-	EntFireByHandle(self,"CallScriptFunction","CheckBadThingTargetPost",0.08,null,caller);
+	EntFireByHandle(self,"RunScriptCode"," CheckBadThingTargetPost(); ",0.08,null,caller);
 }
 function CheckBadThingTargetPost()
 {
@@ -915,7 +978,7 @@ function InitializeBadThing()
 	if(targeter)
 	{
 		caller.GetScriptScope().targetlist <- [];
-		EntFireByHandle(self,"CallScriptFunction","TickBadThingTarget",RandomFloat(0.10,5.00),null,caller);
+		EntFireByHandle(self,"RunScriptCode"," TickBadThingTarget(); ",RandomFloat(0.10,5.00),null,caller);
 	}
 }
 function DamageBadThing(handle)
@@ -991,7 +1054,7 @@ function ReachedFinalBridge()
 {
 	EntFireByHandle(self,"RunScriptCode"," idleanim = 2; ",5.00,null,null);
 	EntFire("lff_sepiroth_sprite","Toggle","",6.50,null);
-	EntFireByHandle(self,"CallScriptFunction","TickSepirothLaser",6.50,null,null);
+	EntFireByHandle(self,"RunScriptCode"," TickSepirothLaser(); ",6.50,null,null);
 	EntFireByHandle(self,"RunScriptCode"," debristicking = false; ",8.00,null,null);
 }
 function CheckEnd()
@@ -1039,41 +1102,54 @@ function TickWeaponKiller()
 {
 	if(!ticking)return;
 	if(!::luff_ff_fix_weapon_kill)return;//#####FIX_PATCHED
-	EntFireByHandle(self,"CallScriptFunction","TickWeaponKiller",0.30,null,null);
+	EntFireByHandle(self,"RunScriptCode"," TickWeaponKiller(); ",0.30,null,null);
 	local h=null;while(null!=(h=Entities.FindByClassname(h,"weapon_*"))){if(h.FirstMoveChild()==null)EntFireByHandle(h,"Kill","",0.00,null,null);}
 }
 function Tick()
 {
 	if(!ticking)return;
-	EntFireByHandle(self,"CallScriptFunction","Tick",::luff_ff_tickrate,null,null);
-	if(::luff_ff_fix_viewmodel_hide)//#####FIX_PATCHED
-		EntFire("predicted_viewmodel","DisableDraw","",0.00,null);
-	local gravity = "gravity "+::luff_ff_player_gravity.tostring();
+	EntFireByHandle(self,"RunScriptCode"," Tick(); ",::luff_ff_tickrate,null,null);
+	if(::luff_ff_fix_viewmodel_hide)//#####FIX_PATCHED  (CS:S: see ::LffCssVmDraw)
+	{
+		local vmcount = ::LffCssAllViewmodelsDraw(false);
+		if(!("lff_css_vmlog" in this))
+		{
+			lff_css_vmlog <- true;
+			local info = "";
+			try
+			{
+				local p = Entities.FindByClassname(null,"player");
+				local vm = (p==null) ? null : NetProps.GetPropEntityArray(p,"m_hViewModel",0);
+				if(vm!=null)info = ", player 1 viewmodel: "+vm.GetClassname()+" effects "+NetProps.GetPropInt(vm,"m_fEffects");
+			}
+			catch(e){info = ", m_hViewModel error: "+e;}
+			printl("[LFF CSS] hiding viewmodels, found by class name: "+vmcount+info);
+		}
+	}
 	local h=null;while(null!=(h=Entities.FindByClassname(h,"player")))
 	{
+		if(::luff_ff_fix_viewmodel_hide)//#####FIX_PATCHED
+			::LffCssViewmodelDraw(h, false);
 		try{
-		local team = h.GetTeam();
-		local health = h.GetHealth();
-		if(team==2)EntFireByHandle(h,"SetDamageFilter","stage_lff_filter_safeagainst_ct",0.00,null,null);
-		else if(team==3)EntFireByHandle(h,"SetDamageFilter","stage_lff_filter_safeagainst_t",0.00,null,null);
-		if(health>0)
+		if(h.GetTeam()==2)EntFireByHandle(h,"SetDamageFilter","stage_lff_filter_safeagainst_ct",0.00,null,null);
+		else if(h.GetTeam()==3)EntFireByHandle(h,"SetDamageFilter","stage_lff_filter_safeagainst_t",0.00,null,null);
+		if(h.GetHealth()>0)
 		{
-			if(team==3||team==2)
+			if(h.GetTeam()==3||h.GetTeam()==2)
 			{
-				if(!introangles)h.SetAngles(viewangles.x,viewangles.y,viewangles.z);
-				else h.SetAngles(-10,0,0);
+				if(!introangles)::LffCssSetView(h,viewangles.x,viewangles.y,viewangles.z);
+				else ::LffCssSetView(h,-10,0,0);
 			}
 		}
-		EntFireByHandle(h,"AddOutput",gravity,0.00,null,null);
+		EntFireByHandle(h,"AddOutput","gravity "+::luff_ff_player_gravity.tostring(),0.00,null,null);
 		h.ValidateScriptScope();
 		local sc = h.GetScriptScope();
 		if(::luff_ff_fix_invisible_models)//#####FIX_PATCHED
 		{
 			EntFireByHandle(h,"AddOutput","rendermode 10",0.00,null,null);//#####FIX_PATCHED
-			local model = h.GetModelName();
-			if(model!="models/player/chinny/chinny_invis_model.mdl")
+			if(h.GetModelName()!="models/player/chinny/chinny_invis_model.mdl")
 			{
-				sc.lff_pmodel <- model;
+				sc.lff_pmodel <- h.GetModelName();
 				self.PrecacheModel("models/player/chinny/chinny_invis_model.mdl");
 				h.SetModel("models/player/chinny/chinny_invis_model.mdl");
 			}
@@ -1089,7 +1165,7 @@ function Tick()
 			}
 			else
 			{
-				if(health != sc.lff_health && health>0)
+				if(h.GetHealth() != sc.lff_health && h.GetHealth()>0)
 					EntFireByHandle(h,"AddOutput","health "+sc.lff_health.tointeger().tostring(),0.00,null,null);
 			}
 		}
@@ -1101,7 +1177,7 @@ charqueue <- [];
 charspawnidx <- 0;
 function TickPickCharacter()
 {
-	EntFireByHandle(self,"CallScriptFunction","TickPickCharacter",0.05,null,null);
+	EntFireByHandle(self,"RunScriptCode"," TickPickCharacter(); ",0.05,null,null);
 	if(charqueue.len()<=0){EntFire("lff_charpicktrigger","Toggle","",0.00,null);return;}
 	local p = charqueue[0];
 	charqueue.remove(0);
@@ -1120,7 +1196,7 @@ function TickPickCharacter()
 	local spos = stageorigin+Vector(-960,960-(charspawnidx),1000);
 	p.SetOrigin(spos);
 	p.SetVelocity(Vector());
-	p.SetAngles(viewangles.x,viewangles.y,viewangles.z);
+	::LffCssSetView(p,viewangles.x,viewangles.y,viewangles.z);
 	//EntFire("lff_weaponstrip","Use","",0.00,p);						//servers using AmmoFix.smx fucks this up, doesn't strip, fucking sucks
 	EntFire("weaponstrip","Strip","",0.00,p);							//replacement here (introduced in test4)
 	EntFireByHandle(p,"AddOutput","movetype 0",0.00,null,null);
@@ -1137,7 +1213,7 @@ function TriggerPickCharacter()
 }
 function PickedCharacter()
 {
-	EntFireByHandle(self,"CallScriptFunction","TickCharacter",0.05,activator,caller.FirstMoveChild());
+	EntFireByHandle(self,"RunScriptCode"," TickCharacter(); ",0.05,activator,caller.FirstMoveChild());
 	EntFireByHandle(caller.FirstMoveChild(),"SetParent","!activator",0.00,activator,null);
 	EntFireByHandle(caller.FirstMoveChild(),"AddOutput","rendermode 1",0.00,null,null);
 	EntFireByHandle(caller.FirstMoveChild(),"AddOutput","renderamt 254",0.00,null,null);
@@ -1180,14 +1256,12 @@ function TickCharacter()
 		}
 		return;
 	}
-	EntFireByHandle(self,"CallScriptFunction","TickCharacter",::luff_ff_character_tickrate,activator,caller);
+	EntFireByHandle(self,"RunScriptCode"," TickCharacter(); ",::luff_ff_character_tickrate,activator,caller);
 	local sprite = caller;
 	local player = activator;
 	local vel = player.GetVelocity();
-	local porigin = player.GetOrigin();
-	local grounded=true;if(TraceLine(porigin+Vector(0,0,4),porigin+Vector(0,0,-24),null)==1.00)grounded=false;
-	local psc = player.GetScriptScope();
-	local damaged=false;if(psc.lff_damagecd > 0.00){damaged=true;psc.lff_damagecd-=::luff_ff_character_tickrate;}
+	local grounded=true;if(TraceLine(player.GetOrigin()+Vector(0,0,4),player.GetOrigin()+Vector(0,0,-24),null)==1.00)grounded=false;
+	local damaged=false;if(player.GetScriptScope().lff_damagecd > 0.00){damaged=true;player.GetScriptScope().lff_damagecd-=::luff_ff_character_tickrate;}
 
 		//sprite direction
 	if(vel.y < 0.00){if(damaged)EntFireByHandle(sprite,"AddOutput","body 1",0.00,null,null);
@@ -1231,8 +1305,16 @@ function Knockback(target,left_right=null,up=null,ignorecd=false)
 function TickFlashlightDisable()
 {
 	if(!::luff_ff_fix_disable_flashlight)return;
-	EntFireByHandle(self,"CallScriptFunction","TickFlashlightDisable",::luff_ff_fix_disable_flashlight_rate,null,null);
-	EntFire("player","AddOutputs","effects 0",0.00,null);
+	EntFireByHandle(self,"RunScriptCode"," TickFlashlightDisable(); ",::luff_ff_fix_disable_flashlight_rate,null,null);
+	//CS:S: clear only the flashlight bit (EF_DIMLIGHT = 4) on living players; "effects 0" would also clear EF_NODRAW
+	//on dead/spectating players and make their bodies show up
+	local h=null;while(null!=(h=Entities.FindByClassname(h,"player")))
+	{
+		if(h.GetHealth()<=0)continue;
+		local fx = 0;
+		try { fx = NetProps.GetPropInt(h,"m_fEffects"); } catch (e) { return; }
+		if(fx & 4)EntFireByHandle(h,"AddOutput","effects "+(fx & ~4),0.00,null,null);
+	}
 }
 function LateTpTouched()
 {
@@ -1241,3 +1323,24 @@ function LateTpTouched()
 		EntFireByHandle(activator,"SetHealth","-1",0.00,null,null);
 }
 
+//=================== CS:S ROUND START ===================\\
+//Viewmodels and players are kept when a round restarts, only this script is reloaded. If the last round ended in the
+//middle of this stage, End() never ran: show the viewmodels again and undo the stage's gravity/invisibility/filter.
+//Runs at 0, 1 and 3 seconds after the script loads (= round start), unless the stage already started again.
+function LffCssRoundStart(last)
+{
+	if (lff_css_started) return;
+	::LffCssAllViewmodelsDraw(true);
+	local p1=null;while(null!=(p1=Entities.FindByClassname(p1,"player")))::LffCssViewmodelDraw(p1, true);
+	if (!("LFF_CSS_RUNNING" in getroottable()) || !::LFF_CSS_RUNNING) return;
+	if (last) { ::LFF_CSS_RUNNING <- false; printl("[LFF CSS] last round ended mid-stage, players reset"); }
+	local p2=null;while(null!=(p2=Entities.FindByClassname(p2,"player")))
+	{
+		EntFireByHandle(p2,"AddOutput","gravity 1.00",0.00,null,null);
+		EntFireByHandle(p2,"AddOutput","rendermode 0",0.00,null,null);
+		EntFireByHandle(p2,"SetDamageFilter","",0.00,null,null);
+	}
+}
+EntFireByHandle(self,"RunScriptCode"," LffCssRoundStart(false); ",0.00,null,null);
+EntFireByHandle(self,"RunScriptCode"," LffCssRoundStart(false); ",1.00,null,null);
+EntFireByHandle(self,"RunScriptCode"," LffCssRoundStart(true); ",3.00,null,null);
