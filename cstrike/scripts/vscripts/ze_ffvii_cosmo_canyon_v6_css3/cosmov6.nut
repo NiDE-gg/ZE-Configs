@@ -100,6 +100,11 @@ WARMUP_TIME <- 60.0;
 ::MAPPER_ENT_FIRE <- false; 		// set false to disable this
 ::ENT_WATCH_ENABLE <- true; 	// set false to disable this(change entwatch config!)  CS:S: on - shown on the right side (key hint box); set false when the server runs an EntWatch plugin
 ::ENT_WATCH_TEAM <- false; 		// set false to disable this
+// CS:S: the map's own item list on the screen is off - the server's EntWatch (entWatch-4) shows the items. Custom
+// HUDs cut the map's list off / covered it. The map's chat lines (picked up / used / dropped + level) stay on
+// (ENT_WATCH_ENABLE). EW_SYNC: the map tells EntWatch the holder's Materia level and the real cooldown of each use.
+::ENT_WATCH_HUD <- false;
+::EW_SYNC <- true;
 
 ::COLOR_ENABLE <- true; 		// set false to disable this
 ::AUTO_RETRY_ENABLE <- false; 	// set false to disable this
@@ -130,13 +135,135 @@ WARMUP_TIME <- 60.0;
 ::EVENT_EXTRACHEST <- false;
 ::EVENT_EXTRACHEST_COUNT <- [2, 4];
 
-::g_bBossFight <- false;
+// ---- CS:S (fix42): Scorpion boss safety -------------------------------------------------------------------------
+// The boss script (main.nut) runs on its hitbox, parented to the Scorpion knife. If the knife is removed (holder
+// went to spectator, left ...), the hitbox is deleted with it and the boss never ended: no door after it, and the
+// player kept the boss settings (damage filter = can't be shot or pushed, invisible, gravity, speed). main.nut
+// registers the boss in ::SCORPION_BOSS and ticks it; ScorpionWatchdog (every 0.5 s from ShowItems) ends the boss
+// here when that stops.
+function ScorpionResetOwner(o, same_round)
+{
+	if (o == null || !o.IsValid())
+		return;
+	o.__KeyValueFromString("targetname", "");
+	o.__KeyValueFromInt("rendermode", 0);
+	o.__KeyValueFromFloat("gravity", 1.0);
+	EntFireByHandle(o, "SetDamageFilter", "", 0.0, null, null);
+	if (!same_round)		// a new round: speed is reset by the round start anyway
+		return;
+	local pl = GetPlayerClassByHandle(o);
+	if (pl != null)
+	{
+		pl.Add_speed(-0.3, true);
+		if (SpeedMod != null && SpeedMod.IsValid())
+			EntFireByHandle(SpeedMod, "ModifySpeed", (pl.ReturnSpeed()).tostring(), 0.1, o, o);
+	}
+	EntFireByHandle(o, "SetDamageFilter", "", 0.5, null, null);
+	if (o.GetHealth() > 0 && o.GetTeam() == 2)
+	{
+		EntFireByHandle(o, "AddOutput", "movetype 2", 0.0, null, null);
+		if (o.GetHealth() > 20000)		// still the boss's 80000 HP: he dies, like after a normal boss kill
+			EntFireByHandle(o, "SetHealth", "-1", 0.05, null, null);
+	}
+}
+function ScorpionWatchdog()
+{
+	if (!("SCORPION_BOSS" in getroottable()) || ::SCORPION_BOSS == null)
+		return;
+	local b = ::SCORPION_BOSS;
+	if (b.hbox != null && b.hbox.IsValid() && Time() - b.beat < 2.0)
+		return;
+	::SCORPION_BOSS <- null;
+	printl("[scorpion] the boss script stopped (knife / hitbox removed) - boss ended by cosmov6.nut, owner reset");
+	ScorpionResetOwner(b.owner, true);
+	if (b.gameui != null && b.gameui.IsValid())
+		EntFireByHandle(b.gameui, "Deactivate", "", 0.0, null, null);
+	foreach (h in [b.model, b.camera, b.eye, b.eyemodel, b.gameui, b.text, b.hbox])
+	{
+		if (h != null && h.IsValid())
+			EntFireByHandle(h, "Kill", "", 0.05, null, null);
+	}
+	local t = Entities.FindByName(null, "map_item_beam_target");
+	if (t != null)
+		EntFireByHandle(t, "ClearParent", "", 0.0, null, null);
+	Active_Boss = null;
+	if ("ScorpionZTele" in getroottable())
+		::ScorpionZTele(true);
+	ClientPrint(null, 4, "[Scorpion] : Status : Dead");
+	EntFire("Temp_Scorpion", "CallScriptFunction", "End", 0.0, null);	// next door, zombies can infect again
+}
+// ---- CS:S (fix43): color correction gone after some round restarts ---------------------------------------------
+// The map's color_correction is deleted and made again at every round restart, in the same frame. Both use the same
+// lookup file (sunrise.raw): when the client handles the new one before the old one's removal, that removal takes
+// the shared lookup with it and the screen has no color correction until the next round. 1 s after the round
+// start the map's one is removed, 0.5 s later the same one is made again - the client gets them one after the other.
+::CSSFIX_CC <- {
+	origin = Vector(5040, -4752, 336), filename = "materials/correction/sunrise.raw", minfalloff = 9999999.0,
+	maxfalloff = 9999999.0, maxweight = 1.0, fadeInDuration = 0.0, fadeOutDuration = 0.0, spawnflags = 0
+};
+function CssColorCorrectionRemove()
+{
+	for (local e = null; (e = Entities.FindByClassname(e, "color_correction")) != null;)
+		EntFireByHandle(e, "Kill", "", 0.0, null, null);
+	EntFireByHandle(self, "RunScriptCode", "CssColorCorrectionMake()", 0.5, null, null);
+}
+function CssColorCorrectionMake()
+{
+	if (Entities.FindByClassname(null, "color_correction") != null)
+		return;
+	local cc = null;
+	try { cc = SpawnEntityFromTable("color_correction", ::CSSFIX_CC); }
+	catch (e) { cc = null; }
+	if (cc == null)
+	{
+		cc = Entities.CreateByClassname("color_correction");
+		cc.SetOrigin(::CSSFIX_CC.origin);
+		foreach (k, v in ::CSSFIX_CC)
+		{
+			if (k == "origin")
+				continue;
+			if (typeof v == "string")
+				cc.__KeyValueFromString(k, v);
+			else if (typeof v == "float")
+				cc.__KeyValueFromFloat(k, v);
+			else
+				cc.__KeyValueFromInt(k, v);
+		}
+		Entities.DispatchSpawn(cc);
+	}
+	printl("[cosmo] color correction made again (round start)");
+}
+// Every round start, from MapStart (map_brush is a func_brush: CS:S keeps it over round restarts, so this file
+// usually runs once per map - MapStart is the round start).
+function CssRoundStartFixes()
+{
+	// a round that ended during the Scorpion fight: players keep damage filters / render / gravity across rounds
+	if (("SCORPION_BOSS" in getroottable()) && ::SCORPION_BOSS != null)
+	{
+		ScorpionResetOwner(::SCORPION_BOSS.owner, false);
+		printl("[scorpion] last round ended during the boss - its player reset");
+	}
+	::SCORPION_BOSS <- null;
+	if (("g_bBossFight" in getroottable()) && ::g_bBossFight)	// humans had filter_no_zombie (no infection)
+	{
+		for (local h = null; (h = Entities.FindByClassname(h, "player")) != null;)
+			EntFireByHandle(h, "SetDamageFilter", "", 0.0, null, null);
+		printl("[scorpion] last round ended during the boss - damage filters cleared");
+	}
+	EntFireByHandle(self, "RunScriptCode", "CssColorCorrectionRemove()", 1.0, null, null);
+}
+if (!("SCORPION_BOSS" in getroottable()))
+	::SCORPION_BOSS <- null;
+
+if (!("g_bBossFight" in getroottable()))	// CS:S: kept if this file runs again - MapStart checks it first
+	::g_bBossFight <- false;
 ::g_hFadeItem <- null;
 
 ::STARTMONEY <- 50;
 
 function MapStart()
 {
+	CssRoundStartFixes();	// CS:S (fix43): before g_bBossFight is reset below
 	Round_Start_Time = Time();
 
 	foreach(p in PLAYERS)		// CS:S port: the VIP skins come off every round
@@ -617,6 +744,15 @@ function Vote_End()
 	}
 }
 
+// CS:S: the version of the stripper config the server loaded - its info_target "stripper_version_<version>"
+// ("old" = a stripper from before versions, or none)
+function CssStripperVersion()
+{
+	local e = Entities.FindByName(null, "stripper_version_*");
+	if (e == null)
+		return "old";
+	return e.GetName().slice("stripper_version_".len());
+}
 function Warmup_TICK()
 {
 	local text;
@@ -629,7 +765,7 @@ function Warmup_TICK()
 	}
 	else
 	{
-		text = "WARMUP TIME : " + WARMUP_TIME + "\nCS:S port by Heavy";
+		text = "WARMUP TIME : " + WARMUP_TIME + "\nCS:S port by Heavy\nStripper " + CssStripperVersion();
 		EntFireByHandle(self, "CallScriptFunction", "Warmup_TICK", 1.00, null, null);
 	}
 
@@ -1039,6 +1175,18 @@ function SetStage(i)
 			STARTMONEY = 50;
 			break;
 	}
+}
+
+// CS:S: for the server's AdminRoom plugin (!stage) - the stripper adds a logic_relay "adminroom_stage_<n>" for
+// each stage, its OnTrigger runs this
+function AdminRoomStage(i)
+{
+	local names = ["Warmup", "Normal", "Hard", "ZM", "Extreme", "Inferno"];
+	if (i < 0 || i >= names.len())
+		return;
+	local pref = ("Chat_pref" in getroottable()) ? ::Chat_pref : "";
+	ClientPrint(null, 3, "\x07FFFFFF" + pref + "Admin room: \x07FD3F3F" + names[i] + "\x07FFFFFF stage - the round restarts");
+	AdminSetStage(i);
 }
 
 function AdminSetStage(i)
@@ -4048,7 +4196,8 @@ function EntWatchFit(s)
 }
 function ShowItems()
 {
-	if (ENT_WATCH_ENABLE)
+	ScorpionWatchdog();	// CS:S (fix42)
+	if (ENT_WATCH_ENABLE && ::ENT_WATCH_HUD)
 	{
 		local text = "";
 		local item_name_array = [];
@@ -4160,6 +4309,7 @@ function ShowItems()
 	}
 	else
 	{
+		local ew_seen = {};
 		for (local i = 0; i < ITEM_OWNER.len(); i++)
 		{
 			if(!ITEM_OWNER[i].button.IsValid())
@@ -4171,6 +4321,11 @@ function ShowItems()
 			if(ITEM_OWNER[i].owner != null)
 			{
 				local pl = GetPlayerClassByHandle(ITEM_OWNER[i].owner);
+				if(!(ITEM_OWNER[i].name_right in ew_seen))	// CS:S: status in the EntWatch HUD name (first holder of a type)
+				{
+					ew_seen[ITEM_OWNER[i].name_right] <- true;
+					::EwUpdateName(ITEM_OWNER[i], pl);
+				}
 				if(pl != null && pl.item_buff_last)
 				{
 					local handle = pl.handle;
@@ -5783,6 +5938,7 @@ function UsePotion()
 	trigger.GetScriptScope().dist = radius;
 		item_owner.cd = "E";
 	item_owner.canUse = false;
+	::EwOnUse(item_owner);	// CS:S: EntWatch counts the use
 
 	PortFadeAndKill("item_effect_"+item_preset.name+""+postfix, 0, null, null);
 
@@ -5822,6 +5978,7 @@ function UseAmmo()
 	trigger.GetScriptScope().dist = radius;
 	item_owner.cd = "E";
 	item_owner.canUse = false;
+	::EwOnUse(item_owner);	// CS:S: EntWatch counts the use
 
 	PortFadeAndKill("item_effect_"+item_preset.name+""+postfix, 0, null, null);
 
@@ -5861,6 +6018,7 @@ function UsePhoenix()
 	trigger.GetScriptScope().dist = radius;
 		item_owner.cd = "E";
 	item_owner.canUse = false;
+	::EwOnUse(item_owner);	// CS:S: EntWatch counts the use
 
 	PortFadeAndKill("item_effect_"+item_preset.name+""+postfix, 0, null, null);
 
@@ -7241,9 +7399,6 @@ function ShowCredits()
 	text = "Map by Kondik, Kotya, Friend, Mizz(Haryde) and Microrost"
 	ServerChat(Chat_pref + text);
 
-	text = "Ported to CS:S by Heavy (HeavysMapPorter)"
-	ServerChat(Chat_pref + text);
-
 	// text = "More info - docs.google.com/spreadsheets/d/1V65cuBFta6nxAQkCVwxGqUJPMTszqJGQEUJFT_uKi9s"
 	// ServerChat(Chat_pref + text, 6.50);
 }
@@ -7828,8 +7983,10 @@ function Trigger_Cave_Second()
 	if (Stage == 5)
 	{
 		EntFire("Hard_Mine_Door_Down", "Close", "", 19);
+		EntFire("cssfix2_mine_wall_hard", "Close", "", 19);	// CS:S: the invisible wall moves with the lower half
 		EntFire("Hard_Mine_Door_Up", "Close", "", 19);
 		EntFire("Inferno_Mine_Door_Down", "Close", "", 0);
+		EntFire("cssfix2_mine_wall_inferno", "Close", "", 0);	// CS:S: the invisible wall moves with the lower half
 		EntFire("Inferno_Mine_Door_Up", "Close", "", 0);
 		EntFire("Hold5_Door", "Open", "", 0);
 		EntFire("Map_TP_Mine_1", "Enable", "", 20);
@@ -7853,6 +8010,7 @@ function Trigger_Hard_Mine() //вход на 2 лвле
 	ServerChat(Chat_pref + text, 15);
 
 	EntFire("Hard_Mine_Door_Down", "Open", "", 15);
+	EntFire("cssfix2_mine_wall_hard", "Open", "", 15);	// CS:S: the invisible wall moves with the lower half
 	EntFire("Hard_Mine_Door_Up", "Open", "", 15);
 	EntFire("Mine_Door2_Button", "Unlock", "", 0);
 
@@ -7878,6 +8036,7 @@ function Mine_Door2()
 		EntFire("Map_TP_Mine_2", "Enable", "", 18); //Вкл телепорта
 		EntFire("Map_TP_Mine_2", "Disable", "", 20); //Выкл телепорта
 		EntFire("Hard_Mine_Door_Down", "Close", "", 18);
+		EntFire("cssfix2_mine_wall_hard", "Close", "", 18);	// CS:S: the invisible wall moves with the lower half
 		EntFire("Hard_Mine_Door_Up", "Close", "", 18);
 		EntFire("Map_TP_4", "Enable", "", 18);
 		EntFire("Map_TD", "AddOutput", "origin -5538 90 1861", 18);
@@ -7984,6 +8143,7 @@ function Mine_Door6() //выход 2 лвл
 //	EntFire("Mine_Door5_2", "Open", "", 25);
 	EntFire("Mine_Vent_Break", "Break", "", 25);
 	EntFire("Inferno_Mine_Door_Down", "Open", "", 35);
+	EntFire("cssfix2_mine_wall_inferno", "Open", "", 35);	// CS:S: the invisible wall moves with the lower half
 	EntFire("Inferno_Mine_Door_Up", "Open", "", 35);
 	EntFire("Map_TP_3", "Disable", "", 35);
 	EntFire("Hard_End", "Enable", "", 35);
@@ -8010,6 +8170,7 @@ function Trigger_Inferno_Mine() //вход на 4 лвле
 	ServerChat(Chat_pref + text, 20);
 
 	EntFire("Inferno_Mine_Door_Down", "Open", "", 20);
+	EntFire("cssfix2_mine_wall_inferno", "Open", "", 20);	// CS:S: the invisible wall moves with the lower half
 	EntFire("Inferno_Mine_Door_Up", "open", "", 20);
 
 	EntFire("Map_TD", "AddOutput", "angles 0 180 0", 10);
@@ -8081,6 +8242,7 @@ function Mine_Door7() //выход на 4 лвл
 		ServerChat(Chat_pref + text, 10);
 
 		EntFire("Hard_Mine_Door_Down", "Open", "", 10);
+		EntFire("cssfix2_mine_wall_hard", "Open", "", 10);	// CS:S: the invisible wall moves with the lower half
 		EntFire("Hard_Mine_Door_Up", "Open", "", 10);
 	}
 	//15
@@ -9490,6 +9652,126 @@ function SendToConsoleServerPS(sCommand)
 // }
 ITEM_OWNER <- [];
 
+// ---- CS:S: talking to the server's EntWatch (entWatch-4) -------------------------------------------------------
+// fix40: the item's status goes into its EntWatch HUD NAME: "Fire Lv1 [63]", "Fire Lv1 [R]", "Ultima Lv2 [E]",
+// [L] locked, (2) uses / (2/3) charges left when there are more than 1 (no x2). Only sm_ewsetshortname is used -
+// it works on the server, sm_ewsetcooldown / sm_ewsetmaxuses had no effect there (EntWatch kept showing [R]).
+// ShowItems (every 0.5 s) sends a new name only when it changed (with a cooldown running: once a second).
+// Through the "cmd" point_servercommand, caller null (EntWatch blocks commands that come from an item).
+// EntWatch keeps one name per item TYPE: with 2 of the same item held, both show the first holder's status.
+// name_right -> [weapon hammerid, button hammerid, HUD name, has levels]
+::EW_ITEMS <- {
+	ammo     = [12558809, 12558811, "Ammo",    false],
+	bio      = [12558461, 12559964, "Bio",     true],
+	earth    = [12559894, 12559961, "Earth",   true],
+	electro  = [12559503, 12559570, "Electro", true],
+	fire     = [12559662, 12559729, "Fire",    true],
+	gravity  = [12559425, 12559492, "Gravity", true],
+	heal     = [12559283, 12559350, "Heal",    true],
+	ice      = [12559808, 12559875, "Ice",     true],
+	phoenix  = [12558886, 12558888, "Phoenix", false],
+	poison   = [12558983, 12558978, "Poison",  true],
+	potion   = [12558729, 12558731, "Potion",  false],
+	summon   = [12559583, 12559650, "Summon",  true],
+	ultimate = [12558989, 12559056, "Ultima",  true],
+	wind     = [12559138, 12559205, "Wind",    true]
+};
+// Yuffie / Red XIII: [weapon hammerid, game_ui hammerid] - their abilities' cooldown (StartCD) in the EntWatch HUD
+::EW_CHARS <- {
+	Yuffie       = [19952018, 19952095],
+	["Red XIII"] = [18857842, 18857814]
+};
+::EwCmd <- function(cmd)
+{
+	if (!::EW_SYNC)
+		return;
+	local c = Entities.FindByName(null, "cmd");
+	if (c != null && c.IsValid())
+		EntFireByHandle(c, "Command", cmd, 0.0, null, null);
+}
+::EW_NAME_LAST <- {};	// weapon hammerid -> the last name sent (this file reloads every round -> sent again)
+// the status: [L] locked, [R] ready, (n) uses left, (n/max) charges left, [seconds] cooldown, [E] used up
+::EwStatus <- function(item)
+{
+	if (item.canUse)
+	{
+		local ok = true;
+		try
+		{
+			local sc = item.button.GetScriptScope();
+			if (sc != null && ("GetStatus" in sc))
+				ok = sc.GetStatus();
+		}
+		catch (e) {}
+		if (!ok)
+			return "[L]";
+		if (item.maxcount > 1 && item.type == 2)		// uses left, e.g. Ultima with W-magic "(2)"
+			return "(" + item.count + ")";
+		if (item.maxcount > 1 && item.type == 3)		// charges left, e.g. Electro Lv3 "(3/3)"
+			return "(" + item.count + "/" + item.maxcount + ")";
+		return "[R]";	// one use / one charge: just ready
+	}
+	if (item.type == 2 && item.count <= 0)
+		return "[E]";
+	if (typeof item.cd == "integer" || typeof item.cd == "float")
+		return "[" + item.cd.tointeger() + "]";
+	return "[" + item.cd + "]";
+}
+::EwUpdateName <- function(item, pl = null)
+{
+	if (!::EW_SYNC || item == null || item.owner == null || !item.owner.IsValid() || item.button == null || !item.button.IsValid())
+		return;
+	local wid = null;
+	local text = null;
+	if (item.name_right in ::EW_ITEMS)
+	{
+		local e = ::EW_ITEMS[item.name_right];
+		wid = e[0];
+		text = e[2];
+		if (e[3])
+		{
+			if (pl == null)
+				pl = ::MainScript.GetScriptScope().GetPlayerClassByHandle(item.owner);
+			local lvl = (item.lvl != null) ? item.lvl : 1;
+			if (pl != null && pl.item_buff_doble && !::CLASSIC_MOD)
+				lvl--;
+			if (lvl < 1)
+				lvl = 1;
+			text += " Lv" + lvl;
+		}
+	}
+	else if (item.name_right in ::EW_CHARS)
+	{
+		// Yuffie / Red XIII: EntWatch shows their cooldowns itself ([rope|shuriken], [rock]) - plain name
+		wid = ::EW_CHARS[item.name_right][0];
+		text = item.name_right;
+		if ((wid in ::EW_NAME_LAST) && ::EW_NAME_LAST[wid] == text)
+			return;
+		::EW_NAME_LAST[wid] <- text;
+		::EwCmd("sm_ewsetshortname " + wid + " " + text);
+		return;
+	}
+	else
+		return;
+	text += " " + ::EwStatus(item);
+	if ((wid in ::EW_NAME_LAST) && ::EW_NAME_LAST[wid] == text)
+		return;
+	::EW_NAME_LAST[wid] <- text;
+	::EwCmd("sm_ewsetshortname " + wid + " " + text);
+}
+// new holder: his name right away (ShowItems keeps it up to date after that)
+::EwOnNewOwner <- function(item, pl)
+{
+	::EwUpdateName(item, pl);
+}
+// a use that worked: the new status right after the use function (its StartCD has run)
+::EwOnUse <- function(item)
+{
+	if (item == null || item.button == null || !item.button.IsValid())
+		return;
+	EntFireByHandle(::MainScript, "RunScriptCode", "::EwUpdateName(GetItemByButton(caller))", 0.0, null, item.button);
+}
+
 class ItemOwner
 {
 	owner = null;
@@ -9718,9 +10000,19 @@ constructor(_name)
 		{
 			this.lvl++;
 		}
+		::EwOnNewOwner(this, _owner);	// CS:S: the level in the server's EntWatch HUD
 	}
 
+	// CS:S: every use that works is passed on to the server's EntWatch
 	function Use()
+	{
+		local r = this.UseOrig();
+		if (r != null && r != -1)
+			::EwOnUse(this);
+		return r;
+	}
+
+	function UseOrig()
 	{
 		if(this.type == 1)
 		{

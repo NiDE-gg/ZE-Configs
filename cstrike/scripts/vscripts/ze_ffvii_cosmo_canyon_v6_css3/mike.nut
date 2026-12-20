@@ -79,10 +79,20 @@ Rock_CD <- 30.0;
 Rock_CAN <- true;
 au <- true;
 
+PickupPending <- null;    // CS:S: the player the item knife was just moved to (pickup not confirmed yet)
+PickupTrigger <- null;    // CS:S: the touched pickup trigger, destroyed once the pickup is confirmed
+KnifeHome <- null;        // CS:S: where the item knife was, to put it back if the pickup is blocked
+PickupRefused <- [];      // CS:S: players whose pickup was blocked this round
+PickupTries <- 0;
+
 // CS:S port: how to use it, shown to the new holder for a few seconds after the pickup
 function ShowItemHint(text, time = 7.0)
 {
-    if (Owner == null || !Owner.IsValid())
+    ShowTextTo(Owner, text, time);
+}
+function ShowTextTo(ply, text, time = 7.0)
+{
+    if (ply == null || !ply.IsValid())
         return;
     local t = Entities.CreateByClassname("game_text");
     t.__KeyValueFromFloat("x", -1.0);
@@ -95,8 +105,16 @@ function ShowItemHint(text, time = 7.0)
     t.__KeyValueFromFloat("holdtime", time);
     t.__KeyValueFromInt("spawnflags", 0);
     t.__KeyValueFromString("message", text);
-    EntFireByHandle(t, "Display", "", 1.5, Owner, Owner);
+    EntFireByHandle(t, "Display", "", 1.5, ply, ply);
     EntFireByHandle(t, "Kill", "", time + 3.0, null, null);
+}
+
+// CS:S: the pickup trigger's output fires only once (OnStartTouch ...,0,1) - a touch that doesn't give the item
+// (zombie, already has an item, item ban) used it up and nobody could take Red XIII any more. Put it back.
+function RearmTrigger(trig)
+{
+    if (trig != null && trig.IsValid() && trig != self)
+        EntFireByHandle(trig, "AddOutput", "OnStartTouch " + self.GetName() + ":CallScriptFunction:PickUp:0:1", 0.00, null, null);
 }
 
 function PickUp()
@@ -104,19 +122,61 @@ function PickUp()
     if(activator.GetTeam() == 2 ||
     MainScript.GetScriptScope().GetItemByOwner(activator) != null)
     {
+        RearmTrigger(caller);
         printl("[" + self.GetName() + "] pickup refused: team " + activator.GetTeam() + ", already has an item: " +
             (MainScript.GetScriptScope().GetItemByOwner(activator) != null));   // CS:S port: so it shows why
         return;
     }
+    // CS:S: the item knife is handed over first, and the player only gets the item once he really holds it.
+    // An EntWatch item ban (eban) blocks that knife pickup - before, the banned player still got the model,
+    // stayed frozen and the item script errored (Destroy ...). Now he gets his knife back and nothing else.
+    if (Owner != null || PickupPending != null || PickupRefused.find(activator) != null)
+    {
+        if (Owner == null)
+            RearmTrigger(caller);
+        return;
+    }
     PortFindHandles();     // CS:S port
     printl("[" + self.GetName() + "] Red XIII pickup: knife " + (Knife != null && Knife.IsValid()) + ", hitbox " + (Hbox != null && Hbox.IsValid()) + ", models " + Model.len());
-    Owner = activator;
+    if (Knife == null || !Knife.IsValid())
+    {
+        printl("[" + self.GetName() + "] pickup refused: the item knife is missing");
+        RearmTrigger(caller);
+        return;
+    }
+    PickupPending = activator;
+    PickupTrigger = caller;
+    KnifeHome = Knife.GetOrigin();
+    ReplaceKnife(activator);
+    PickupTries = 0;
+    EntFireByHandle(self, "CallScriptFunction", "PickUpCheck", 0.10, null, null);
+}
+
+// CS:S: every 0.1 s for up to 0.8 s: does the player hold the item knife yet?
+function PickUpCheck()
+{
+    local ply = PickupPending;
+    if (ply == null)
+        return;
+    local alive = ply.IsValid() && ply.GetHealth() > 0 && ply.GetTeam() == 3;
+    local held = alive && Knife != null && Knife.IsValid() && (Knife.GetOwner() == ply || Knife.GetMoveParent() == ply);
+    if (!held && alive && PickupTries < 7)
+    {
+        PickupTries++;
+        EntFireByHandle(self, "CallScriptFunction", "PickUpCheck", 0.10, null, null);
+        return;
+    }
+    PickupPending = null;
+    if (!held)
+        return PickUpRefused(ply, alive);
+
+    Owner = ply;
     Owner.SetHealth(300);
     Owner.SetMaxHealth(300);
     EntFireByHandle(MainScript, "RunScriptCode", "GetOrAddItemByButton(caller).NewOwner(GetPlayerClassByHandle(activator));", 0.00, Owner, self);   // CS:S port: was GetItemByButton
-    caller.Destroy();
+    if (PickupTrigger != null && PickupTrigger.IsValid())
+        PickupTrigger.Destroy();
 
-    ReplaceKnife();
     SetSkinParametr();
 
     Freeze();
@@ -125,6 +185,25 @@ function PickUp()
 
     ShowItemHint("RED XIII\nRIGHT CLICK: stone attack - burns and slows zombies (30 s cooldown)\nZombies have to break your hitbox to kill you");
     Tick();
+}
+
+// CS:S: the knife wasn't picked up (item ban): knife back on its spot, the player gets his own knife back,
+// and he's ignored by this item for the rest of the round (no knife destroying every time he touches it)
+function PickUpRefused(ply, alive)
+{
+    printl("[" + self.GetName() + "] pickup refused: the item knife wasn't picked up (EntWatch item ban?)");
+    if (Knife != null && Knife.IsValid() && Knife.GetMoveParent() == null && KnifeHome != null)
+        Knife.SetOrigin(KnifeHome);
+    RearmTrigger(PickupTrigger);
+    if (!alive)
+        return;
+    PickupRefused.append(ply);
+    local eq = Entities.CreateByClassname("game_player_equip");
+    eq.__KeyValueFromInt("spawnflags", 1);
+    eq.__KeyValueFromString("weapon_knife", "1");
+    EntFireByHandle(eq, "Use", "", 0.00, ply, ply);
+    EntFireByHandle(eq, "Kill", "", 0.20, null, null);
+    ShowTextTo(ply, "YOU CAN'T PICK UP RED XIII\n(item ban)", 4.0);
 }
 
 function Tick()
@@ -216,6 +295,8 @@ function Attack()
         EntFireByHandle(self, "RunScriptCode", "Rock_CAN = true;", Rock_CD, null, null);
 
         EntFireByHandle(MainScript, "RunScriptCode", "StartCD(" + Rock_CD + ");", 0.00, Owner, self);
+        if (Owner != null && Owner.IsValid())
+            EntFireByHandle(self, "FireUser3", "", 0.00, Owner, Owner);   // CS:S: the server's EntWatch shows the 30 s
         return;
     }
 }
@@ -351,18 +432,20 @@ function UnFreeze()
    Owner.__KeyValueFromInt("movetype" 2);    // CS:S port: 2 = walk (1 = isometric skips the stuck check)
 }
 
-function ReplaceKnife()
+function ReplaceKnife(ply = null)
 {
+    if (ply == null)
+        ply = Owner;
     local knife = null;
     while((knife = Entities.FindByClassname(knife,"weapon_knife")) != null)
     {
-        if(knife.GetOwner() == Owner)
+        if(knife.GetOwner() == ply && knife != Knife)
         {
             knife.Destroy();
             break;
         }
     }
-    Knife.SetOrigin(Owner.GetOrigin() + Vector(0, 0, 32));    // CS:S: weapons 32 units higher
+    Knife.SetOrigin(ply.GetOrigin() + Vector(0, 0, 32));    // CS:S: weapons 32 units higher
 }
 
 function GetStatus()

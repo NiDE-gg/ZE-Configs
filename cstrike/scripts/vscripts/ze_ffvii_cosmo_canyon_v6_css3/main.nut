@@ -87,6 +87,7 @@ function Init()
 	[Time(), CD_ROAR, "Cast_Roar"],];
 
 	CreateModel();
+	MoveKnifeParts();	// CS:S port
 	CreateCamera();
 	CreateGameUI();
 	CreateText();
@@ -98,11 +99,64 @@ function PickUp()
 {
 	SetOwner();
 	SetHP(350);
+	// CS:S (fix42): if the knife is removed (holder went to spectator, left...), everything parented to it is deleted
+	// too - this hitbox with this script. Then nothing ended the boss: no door, the player kept the boss settings
+	// (can't be shot / pushed, invisible, faster). The map script (cosmov6.nut) checks this every 0.5 s and ends
+	// the boss itself when this script stops ticking.
+	::SCORPION_BOSS <- {
+		owner = g_hOwner, hbox = self, knife = g_hKnife, model = g_hModel, camera = g_hCamera,
+		eye = g_hEyeParent, eyemodel = g_hEyeParentModel, gameui = g_hGameUI, text = g_hText, beat = Time()
+	};
 
 	g_bTicking = true;
 	Tick();
 	EntFire("Mine_Scorpion_ZM_TP", "Enable", "", 130);
 	EntFire("Scorpion_Nade", "Enable", "", 10);
+}
+
+// CS:S port: the Scorpion is played in first person (HaRyDe: the third person camera made it very hard to play) -
+// SCORPION_THIRD_PERSON <- true = the old camera. In first person the holder's eyes were inside the model's head, and
+// everything on the knife sat 32 units too high in CS:S. So the model is put SCORPION_BACK units further back and
+// SCORPION_DOWN units lower than in CS:GO (Heavy's values from his first CS:S version: -57 back / -27 up, CS:GO
+// -32 / +5), and the hitbox, grenade triggers, attack (hurt) triggers and effects move the same way, so they stay
+// on the model ("the hitbox had to be lowered").
+::SCORPION_THIRD_PERSON <- false;
+::SCORPION_BACK <- 25.0;
+::SCORPION_DOWN <- 32.0;
+function MoveKnifeParts()
+{
+	if (g_hKnife == null || !g_hKnife.IsValid())
+		return;
+	// fix45: in the knife's own space (x = forward, z = up). Before: SetOrigin(world position) - on a parented entity
+	// that sets the position RELATIVE to the knife (script SetOrigin = Teleport = SetLocalOrigin), so everything was
+	// thrown thousands of units away (poison / hurt triggers, hitbox, grenade triggers, effects).
+	local shift = Vector(0.0 - ::SCORPION_BACK, 0.0, 0.0 - ::SCORPION_DOWN);
+	local n = 0;
+	foreach (name in ["scorpion_hbox", "Scorpion_Nade*", "scorpion_hurt_*", "scorpion_Roar_effects", "scorpion_Jump_effects", "scorpion_hurt_effects"])
+	{
+		local e = null;
+		while ((e = Entities.FindByName(e, name)) != null)
+		{
+			if (e.GetMoveParent() == g_hKnife)
+			{
+				e.SetLocalOrigin(e.GetLocalOrigin() + shift);
+				n++;
+			}
+		}
+	}
+	printl("[scorpion] hitbox / triggers / effects moved " + ::SCORPION_BACK + " back, " + ::SCORPION_DOWN + " down (" + n + " entities)");
+}
+
+// CS:S (fix45): the server's EntWatch shows the 4 attacks: "ZM Scorpion [Strike|Poison|Jump|Roar]" - its config
+// hooks OnUser3 of one entity per attack, with the attack's cooldown (5 / 15 / 10 / 30 s).
+g_aEwSlots <- ["scorpion_hurt_dash", "scorpion_hurt_strike", "scorpion_hurt_jump", "scorpion_Roar_effects"];
+function EwScorpionSlot(id)
+{
+	if (id < 0 || id >= g_aEwSlots.len() || g_hOwner == null || !g_hOwner.IsValid())
+		return;
+	local e = Entities.FindByName(null, g_aEwSlots[id]);
+	if (e != null)
+		EntFireByHandle(e, "FireUser3", "", 0.0, g_hOwner, g_hOwner);
 }
 
 function TickPickUp()
@@ -146,6 +200,12 @@ function Tick()
 	{
 		return;
 	}
+	if (("SCORPION_BOSS" in getroottable()) && ::SCORPION_BOSS != null)
+		::SCORPION_BOSS.beat = Time();
+	// CS:S (fix42): the hitbox is a breakable func_physbox (999999 health) - every bullet takes its health, in a long
+	// fight it could break and take this script with it. Topped up, it never breaks (Break input still works).
+	if (self.GetHealth() < 500000)
+		self.SetHealth(999999);
 
 	Tick_Anim();
 	Tick_BossStatus();
@@ -213,7 +273,10 @@ function Tick_Owner()
 	if (g_hOwner == null ||
 	!g_hOwner.IsValid() ||
 	g_hOwner.GetTeam() != 2 ||
-	g_hOwner.GetHealth() < 1)
+	g_hOwner.GetHealth() < 1 ||
+	g_hKnife == null ||		// CS:S (fix42): the knife is gone or someone else has it
+	!g_hKnife.IsValid() ||
+	(g_hKnife.GetOwner() != g_hOwner && g_hKnife.GetMoveParent() != g_hOwner))
 	{
 		BossDead();
 		return false;
@@ -224,6 +287,7 @@ function Tick_Owner()
 function BossDead()
 {
 	g_bTicking = false;
+	::SCORPION_BOSS <- null;	// CS:S (fix42): ended here, the map script has nothing to do
 	::ScorpionZTele(true);
 	ShowBossDeadStatus();
 
@@ -296,6 +360,7 @@ function Press_AT1()
 	g_iAnimStatus = EnumAnimStatus.casting;
 	EF(self, "RunScriptCode",  g_fCD[g_iScroll_ID][2] + "()");
 	g_fCD[g_iScroll_ID][0] = Time().tointeger() + g_fCD[g_iScroll_ID][1]
+	EwScorpionSlot(g_iScroll_ID);	// CS:S (fix45)
 
 	DisplayText();
 }
@@ -464,7 +529,8 @@ function SetOwner()
 	EF(g_hOwner, "SetDamageFilter", "filter_zombies");
 
 	EntFireByHandle(g_hGameUI, "Activate", "", 0, g_hOwner, g_hOwner);
-	::HeavyGlowFire(g_hCamera, "Enable", "", 0, g_hOwner, g_hOwner);
+	if (::SCORPION_THIRD_PERSON)	// CS:S port: first person by default (HaRyDe: third person is very hard to play)
+		::HeavyGlowFire(g_hCamera, "Enable", "", 0, g_hOwner, g_hOwner);
 }
 
 function ResetOwner()
@@ -475,6 +541,8 @@ function ResetOwner()
 		AOP(g_hOwner, "rendermode", 0);
 		AOP(g_hOwner, "gravity", 1.0);
 		EF(g_hGameUI, "Deactivate");
+		if (g_hOwner.GetHealth() > 0 && g_hOwner.GetTeam() == 2)
+			EF(g_hOwner, "AddOutPut", "movetype 2");	// CS:S (fix42): Strike / Jump / Roar freeze him (movetype 0)
 
 		local pl = MainScript.GetScriptScope().GetPlayerClassByHandle(g_hOwner);
 		if (pl != null)
@@ -486,7 +554,8 @@ function ResetOwner()
 
 	EF(g_hOwner, "SetDamageFilter", "", 0.05);
 	EF(g_hOwner, "SetHealth", "-1", 0.05);
-	EF(g_hCamera, "Disable");
+	if (::SCORPION_THIRD_PERSON)
+		EF(g_hCamera, "Disable");
 }
 
 function RemoveSkin()
@@ -629,7 +698,8 @@ function RemoveSkin()
 		g_hModel.SetModel(modelpath);
 
 		g_hModel.SetAngles(-90 , 90, 0);
-		g_hModel.SetOrigin(g_hKnife.GetOrigin() + g_hKnife.GetForwardVector() * -32 + g_hKnife.GetUpVector() * 5);
+		// CS:S port: SCORPION_BACK further back (first person) and SCORPION_DOWN lower (CS:GO: -32 / +5)
+		g_hModel.SetOrigin(g_hKnife.GetOrigin() + g_hKnife.GetForwardVector() * (-32 - ::SCORPION_BACK) + g_hKnife.GetUpVector() * (5 - ::SCORPION_DOWN));
 
 		// EntFireByHandle(g_hModel, "AddOutPut", "OnAnimationDone " + self.GetName() + ":RunScriptCode:OnAnimationComplite():0:-1", 0.01, null, null);
 		::HeavyParentFire(g_hModel, "SetParent", "!activator", 0.01, g_hKnife, g_hKnife);

@@ -78,6 +78,14 @@ Rock <- null;
 // Rock_CD <- 0.1;
 Rock_CD <- 12.0;
 Rock_CAN <- true;
+// CS:S (fix41): rope and shuriken have their own cooldown now (before: one shared cooldown), shown in the server's
+// EntWatch as "Yuffie [rope|shuriken]". EntWatch has fixed cooldowns in its config (12 / 25), so the shuriken with
+// a Materia is 50 s (2 x 25, before 45) - EntWatch shows 25 two times.
+Rope_CAN <- true;
+Shuriken_CAN <- true;
+Shuriken_CD <- 25.0;
+Shuriken_CD_Materia <- 50.0;
+EwShurikenSlot <- null;    // item_spawner_yuffie: its OnUser3 is the shuriken slot in the EntWatch config
 au <- true;
 g_bBlockRope <- false;
 
@@ -96,10 +104,20 @@ g_fTimeMax <- g_fDistance_Grab / g_fSpeed;
 g_fDistance_UpBoost <- 300;
 g_fUnGrab_Velocity <- 0.75;
 
+PickupPending <- null;    // CS:S: the player the item knife was just moved to (pickup not confirmed yet)
+PickupTrigger <- null;    // CS:S: the touched pickup trigger, destroyed once the pickup is confirmed
+KnifeHome <- null;        // CS:S: where the item knife was, to put it back if the pickup is blocked
+PickupRefused <- [];      // CS:S: players whose pickup was blocked this round
+PickupTries <- 0;
+
 // CS:S port: how to use it, shown to the new holder for a few seconds after the pickup
 function ShowItemHint(text, time = 7.0)
 {
-    if (Owner == null || !Owner.IsValid())
+    ShowTextTo(Owner, text, time);
+}
+function ShowTextTo(ply, text, time = 7.0)
+{
+    if (ply == null || !ply.IsValid())
         return;
     local t = Entities.CreateByClassname("game_text");
     t.__KeyValueFromFloat("x", -1.0);
@@ -112,7 +130,7 @@ function ShowItemHint(text, time = 7.0)
     t.__KeyValueFromFloat("holdtime", time);
     t.__KeyValueFromInt("spawnflags", 0);
     t.__KeyValueFromString("message", text);
-    EntFireByHandle(t, "Display", "", 1.5, Owner, Owner);
+    EntFireByHandle(t, "Display", "", 1.5, ply, ply);
     EntFireByHandle(t, "Kill", "", time + 3.0, null, null);
 }
 
@@ -125,14 +143,50 @@ function PickUp()
             (MainScript.GetScriptScope().GetItemByOwner(activator) != null));   // CS:S port: so it shows why
         return;
     }
+    // CS:S: the item knife is handed over first, and the player only gets the item once he really holds it.
+    // An EntWatch item ban (eban) blocks that knife pickup - before, the banned player still got the model,
+    // stayed frozen and the item script errored (Destroy ...). Now he gets his knife back and nothing else.
+    if (Owner != null || PickupPending != null || PickupRefused.find(activator) != null)
+        return;
     PortFindHandles();     // CS:S port
-    Owner = activator;
+    if (Knife == null || !Knife.IsValid())
+    {
+        printl("[" + self.GetName() + "] pickup refused: the item knife is missing");
+        return;
+    }
+    PickupPending = activator;
+    PickupTrigger = caller;
+    KnifeHome = Knife.GetOrigin();
+    ReplaceKnife(activator);
+    PickupTries = 0;
+    EntFireByHandle(self, "CallScriptFunction", "PickUpCheck", 0.10, null, null);
+}
+
+// CS:S: every 0.1 s for up to 0.8 s: does the player hold the item knife yet?
+function PickUpCheck()
+{
+    local ply = PickupPending;
+    if (ply == null)
+        return;
+    local alive = ply.IsValid() && ply.GetHealth() > 0 && ply.GetTeam() == 3;
+    local held = alive && Knife != null && Knife.IsValid() && (Knife.GetOwner() == ply || Knife.GetMoveParent() == ply);
+    if (!held && alive && PickupTries < 7)
+    {
+        PickupTries++;
+        EntFireByHandle(self, "CallScriptFunction", "PickUpCheck", 0.10, null, null);
+        return;
+    }
+    PickupPending = null;
+    if (!held)
+        return PickUpRefused(ply, alive);
+
+    Owner = ply;
     Owner.SetHealth(225);
     Owner.SetMaxHealth(225);
     EntFireByHandle(MainScript, "RunScriptCode", "GetOrAddItemByButton(caller).NewOwner(GetPlayerClassByHandle(activator));", 0.00, Owner, self);   // CS:S port: was GetItemByButton
-    caller.Destroy();
+    if (PickupTrigger != null && PickupTrigger.IsValid())
+        PickupTrigger.Destroy();
 
-    ReplaceKnife();
     SetSkinParametr();
 
     Freeze();
@@ -141,6 +195,24 @@ function PickUp()
 
     ShowItemHint("YUFFIE\nRIGHT CLICK: grappling hook (where you aim, 550 units)\nS + RIGHT CLICK: 4 homing shurikens");
     Tick();
+}
+
+// CS:S: the knife wasn't picked up (item ban): knife back on its spot, the player gets his own knife back,
+// and he's ignored by this item for the rest of the round (no knife destroying every time he touches it)
+function PickUpRefused(ply, alive)
+{
+    printl("[" + self.GetName() + "] pickup refused: the item knife wasn't picked up (EntWatch item ban?)");
+    if (Knife != null && Knife.IsValid() && Knife.GetMoveParent() == null && KnifeHome != null)
+        Knife.SetOrigin(KnifeHome);
+    if (!alive)
+        return;
+    PickupRefused.append(ply);
+    local eq = Entities.CreateByClassname("game_player_equip");
+    eq.__KeyValueFromInt("spawnflags", 1);
+    eq.__KeyValueFromString("weapon_knife", "1");
+    EntFireByHandle(eq, "Use", "", 0.00, ply, ply);
+    EntFireByHandle(eq, "Kill", "", 0.20, null, null);
+    ShowTextTo(ply, "YOU CAN'T PICK UP YUFFIE\n(item ban)", 4.0);
 }
 
 function Tick()
@@ -236,10 +308,37 @@ function ShurikenDataInit()
     MainScript.GetScriptScope().Boss_Damage_Item("shuriken");
 }
 
+// CS:S: tells the server's EntWatch that a cooldown started (the config hooks OnUser3 of that entity)
+function EwSlot(ent, delay = 0.0)
+{
+    if (ent != null && ent.IsValid() && Owner != null && Owner.IsValid())
+        EntFireByHandle(ent, "FireUser3", "", delay, Owner, Owner);
+}
+function EwShuriken()
+{
+    if (EwShurikenSlot == null || !EwShurikenSlot.IsValid())
+    {
+        // the template renames its parts (item_spawner_yuffie&0001 ...) - same suffix as this game_ui's name
+        local pre = self.GetPreTemplateName();
+        local suf = self.GetName().slice(pre.len());
+        EwShurikenSlot = Entities.FindByName(null, "item_spawner_" + pre.slice("item_button_".len()) + suf);
+        if (EwShurikenSlot == null)
+            EwShurikenSlot = Entities.FindByName(null, "item_spawner_yuffie*");
+    }
+    return EwShurikenSlot;
+}
+// the screen flash when an ability is ready again (StartCD did it before)
+function ReadyFade()
+{
+    if (Owner == null || !Owner.IsValid() || Owner.GetHealth() <= 0 || Owner.GetTeam() != 3)
+        return;
+    if (("g_hFadeItem" in getroottable()) && ::g_hFadeItem != null && ::g_hFadeItem.IsValid())
+        EntFireByHandle(::g_hFadeItem, "Fade", "", 0, Owner, Owner);
+}
+
 function TryToHook()
 {
-    if(!Rock_CAN ||
-    Spawning ||
+    if(Spawning ||
     Casting ||
     g_bTicking)
     {
@@ -248,7 +347,9 @@ function TryToHook()
 
     if (Back)
     {
-        Rock_CAN = false
+        if (!Shuriken_CAN)
+            return;
+        Shuriken_CAN = false
         local item = GetItemNameIndexByOwner(Owner);
         local delay = 1.4;
         local dir = g_hEye.GetForwardVector();
@@ -267,16 +368,16 @@ function TryToHook()
         EntFireByHandle(Owner, "AddOutPut", "movetype 2", 2.6, null, null);
 
         EntFireByHandle(self, "RunScriptCode", "Casting = false;", 3.0, null, null);
-        if (item == -1)
-        {
-            EntFireByHandle(self, "RunScriptCode", "Rock_CAN = true;", 25, null, null);
-            EntFireByHandle(MainScript, "RunScriptCode", "StartCD(25);", 0.00, Owner, self);
-        }
-        else
-        {
-            EntFireByHandle(self, "RunScriptCode", "Rock_CAN = true;", 45, null, null);
-            EntFireByHandle(MainScript, "RunScriptCode", "StartCD(45);", 0.00, Owner, self);
-        }
+        local cd = (item == -1) ? Shuriken_CD : Shuriken_CD_Materia;
+        EntFireByHandle(self, "RunScriptCode", "Shuriken_CAN = true; ReadyFade();", cd, null, null);
+        EwSlot(EwShuriken());
+        if (cd > Shuriken_CD)
+            EwSlot(EwShuriken(), Shuriken_CD + 0.05);   // EntWatch: the 2nd 25 s
+        return;
+    }
+
+    if (!Rope_CAN)
+    {
         return;
     }
 
@@ -298,7 +399,7 @@ function TryToHook()
     {
         return;
     }
-    Rock_CAN = false
+    Rope_CAN = false
 
     Idling = false;
     Running = false;
@@ -359,8 +460,8 @@ function RemoveHook()
 function UnHook()
 {
     RemoveHook();
-    EntFireByHandle(self, "RunScriptCode", "Rock_CAN = true;", Rock_CD, null, null);
-    EntFireByHandle(MainScript, "RunScriptCode", "StartCD(" + Rock_CD + ");", 0.00, Owner, self);
+    EntFireByHandle(self, "RunScriptCode", "Rope_CAN = true; ReadyFade();", Rock_CD, null, null);
+    EwSlot(self);    // EntWatch: rope slot (OnUser3 of this game_ui)
 
     if(!Spawning && !Casting)
     {
@@ -494,18 +595,20 @@ function UnFreeze()
    Owner.__KeyValueFromInt("movetype" 2);    // CS:S port: 2 = walk (1 = isometric skips the stuck check)
 }
 
-function ReplaceKnife()
+function ReplaceKnife(ply = null)
 {
+    if (ply == null)
+        ply = Owner;
     local knife = null;
     while((knife = Entities.FindByClassname(knife,"weapon_knife")) != null)
     {
-        if(knife.GetOwner() == Owner)
+        if(knife.GetOwner() == ply && knife != Knife)
         {
             knife.Destroy();
             break;
         }
     }
-    Knife.SetOrigin(Owner.GetOrigin() + Vector(0, 0, 32));    // CS:S: weapons 32 units higher
+    Knife.SetOrigin(ply.GetOrigin() + Vector(0, 0, 32));    // CS:S: weapons 32 units higher
 }
 
 function GetStatus()

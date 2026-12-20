@@ -233,6 +233,12 @@ function EntWatch(userid)
     local target = map_brush.GetScriptScope().GetPlayerClassByUserID(userid);
     if(target == null)
         return;
+    // CS:S: the map's item list is off, the server's EntWatch shows the items (its own !hud hides / shows it)
+    if(!("ENT_WATCH_HUD" in getroottable()) || !::ENT_WATCH_HUD)
+    {
+        map_brush.GetScriptScope().ShowPlayerText(target.handle, "The items are in the server's EntWatch list - type !hud to hide / show it");
+        return;
+    }
     if(ENT_WATCH_ENABLE)
     {
         if(target.block_entwatch)
@@ -367,8 +373,7 @@ function Help(to = null)
     text = "\x07ECE37A" + Command_pref + "transfer [nickname|steam ID|userid] <amount>\x07FFFFFF - transfers your\x0740FF3D " + Money_pref + "\x07FFFFFF to another player";
     ClientPrint(to, 3, Chat_pref + text);
 
-    text = "\x07ECE37A" + Command_pref + "ew|entwatch|hud\x07FFFFFF - toggles\x0740FF3D EntWatch HUD\x07FFFFFF display";
-    ClientPrint(to, 3, Chat_pref + text);
+    // CS:S: the map's item list is off (the server's EntWatch shows the items, !hud) - not in the help any more
 
     text = "\x07FFFFFF[\x0740FF3DWaffel Car\x07FFFFFF]\x07ECE37A" + Command_pref + "driver\x07FFFFFF - toggles the opportunity for others to grab your\x0740FF3D Waffel Car";
     ClientPrint(to, 3, Chat_pref + text);

@@ -52,6 +52,7 @@ centerfloor <- Vector();
 modelspawner <- null;
 boostspawner <- null;
 luffended <- false;
+luffcss_stamina_on <- false;	//CS:S: no stamina while true (this file reloads every round -> false again)
 lufftext <- null;
 lufftext_all <- null;
 trapper_room_pos <- null;
@@ -240,10 +241,19 @@ function BumperTouch()
 	dir.z = 350;
 	activator.SetVelocity(dir);
 }
-//CS:S: Rushdrake needs more ground/air acceleration for the tower. The server's own values are saved when the
-//stage starts and put back when it ends - or at the next round start, if the round ended before that.
+//CS:S: no stamina in Rushdrake Tower. CS:S lowers your next jump and slows you down after every jump / landing
+//(the player's m_flStamina). While the stage runs, every living player's stamina is set back to 0 every tick, so
+//every jump is a full jump - nothing else about the movement changes.
+::LUFF_CSS_NO_STAMINA <- true;
+//The old fix: sv_accelerate 10 / sv_airaccelerate 150 for the stage. That doesn't touch stamina, it changes how
+//everyone accelerates on the ground / in the air (150 = surf-like air strafing). Off - true turns it back on.
+//When on: the server's own values are saved when the stage starts and put back when it ends - or at the next
+//round start, if the round ended before that.
+::LUFF_CSS_ACCEL_CVARS <- false;
 ::LuffCssMovementSet <- function()
 {
+	if (!::LUFF_CSS_ACCEL_CVARS)
+		return;
 	if (!("LUFF_CSS_MOVE_OLD" in getroottable()) || ::LUFF_CSS_MOVE_OLD == null)
 	{
 		try { ::LUFF_CSS_MOVE_OLD <- [Convars.GetStr("sv_accelerate"), Convars.GetStr("sv_airaccelerate")]; }
@@ -265,9 +275,54 @@ function InitLuffSpawn()
 	::LUFF_MZ_LIST.clear();
 	EntFireByHandle(self,"RunScriptCode"," MZscan(); ",2.00,null,null);
 }
+function LuffCssStaminaReset()
+{
+	local h = null;
+	while ((h = Entities.FindByClassname(h, "player")) != null)
+	{
+		if (h.GetHealth() > 0 && NetProps.GetPropFloat(h, "m_flStamina") > 0.0)
+			NetProps.SetPropFloat(h, "m_flStamina", 0.0);
+	}
+}
+//Stops: when players are teleported out after the stage is completed, in EndLuff, and at round restart
+//(the round restart deletes this logic_script with its think and all queued inputs, and this file reloads)
+function LuffCssStaminaStop()
+{
+	if (!luffcss_stamina_on)
+		return;
+	luffcss_stamina_on = false;
+	try { AddThinkToEnt(self, null); } catch (e) {}
+	printl("[luff css] Rushdrake Tower: stamina back to normal");
+}
+function LuffCssStaminaThink()		//every tick while the stage runs
+{
+	if (!luffcss_stamina_on || luffended)
+		return 1.0;
+	LuffCssStaminaReset();
+	return 0.0;
+}
+function LuffCssStaminaLoop()		//only if this server has no AddThinkToEnt
+{
+	if (!luffcss_stamina_on || luffended)
+		return;
+	LuffCssStaminaReset();
+	EntFireByHandle(self, "RunScriptCode", " LuffCssStaminaLoop(); ", 0.05, null, null);
+}
 function StartLuff()
 {
 	::LuffCssMovementSet();
+	if (::LUFF_CSS_NO_STAMINA && !luffcss_stamina_on)
+	{
+		luffcss_stamina_on = true;
+		local p = Entities.FindByClassname(null, "player");
+		if (p != null)
+		{
+			try { if (!NetProps.HasProp(p, "m_flStamina")) printl("[luff css] this game has no m_flStamina - the no stamina fix does nothing"); }
+			catch (e) {}
+		}
+		try { AddThinkToEnt(self, "LuffCssStaminaThink"); printl("[luff css] Rushdrake Tower: no stamina"); }
+		catch (e) { LuffCssStaminaLoop(); printl("[luff css] Rushdrake Tower: no stamina (0.05 s loop)"); }
+	}
 	EntFire("stage_luffaren_fade_entry","Fade","",0.00,null);
 	EntFire("stage_luffaren_template","ForceSpawn","",0.00,null);
 	EntFireByHandle(self,"RunScriptCode"," StartLuff2(); ",0.10,null,null);
@@ -525,6 +580,7 @@ function Horny()
 function EndLuff()
 {
 	luffended = true;
+	LuffCssStaminaStop();
 	timerstate = false;
 	EntFire("luffaren*","Kill","",0.30,null);
 	EntFire("i_luffaren*","Kill","",0.10,null);
@@ -648,6 +704,7 @@ function ReachedEndAsHuman()
 	//CS:S FIX RESET BHOP - back to the values from before the stage (sv_ cvars have to go through the "Console"
 	//point_servercommand; "Client" (point_clientcommand) can't change them)
 	EntFireByHandle(self,"RunScriptCode"," ::LuffCssMovementRestore(); ",del+44.50,null,null);
+	EntFireByHandle(self,"RunScriptCode"," LuffCssStaminaStop(); ",del+44.50,null,null);	//CS:S: stamina normal again
 
 	EntFire("stage_luffaren_teleport_out","Enable","",del+45.00,null);
 	EntFire("luffaren_music_1","FadeOut","10",del+40.00,null);
