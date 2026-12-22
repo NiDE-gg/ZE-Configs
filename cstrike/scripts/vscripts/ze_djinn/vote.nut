@@ -1,33 +1,28 @@
-// =====================================================================================================================
-// vote.nut — vote du mode extrême de ze_djinn (CS:S), sur extr_vote (logic_relay recréé à chaque manche)
-// Un carré au sol dans le coin droit de la salle avant la première porte. Seuls les CT vivants (humains) votent, et il faut
-// au moins MIN_PLAYERS joueurs sur le serveur. Tant qu'au moins 60 % des CT vivants sont dans le carré, la barre lumineuse sur le mur au-dessus
-// se remplit (FILL s) ; elle redescend quand ils en sortent. Barre pleine = vote gagné : mode extrême tout de suite (même manche)
-// et jusqu'au changement de map (pas de retour en arrière). Le vote se ferme quand la porte 1 se referme
-// (38 s après son bouton ; les zombies sont téléportés à 43 s). Si le mode est déjà actif (vote gagné avant ou admin), il n'y a pas de vote.
-// =====================================================================================================================
+// vote.nut - extreme mode vote (on extr_vote). 20 players min; 50% of living CTs in the square for 14 s.
+// Closed when the first door closes. No vote when the mode is already on.
+
 CENTER      <- Vector(2600, -4030, -6119);
-HALF        <- 110.0;           // demi-côté du carré
+HALF        <- 110.0;
 HEIGHT      <- 130.0;
 TICK        <- 0.1;
-FILL        <- 20.0;            // secondes dans le carré pour remplir la barre (assez long contre les trolls)
-MIN_PLAYERS <- 20;             // joueurs dans une équipe (humains + zombies)
-RATIO       <- 0.6;            // part des CT vivants qui doit être dans le carré
-BAR_STEPS   <- 10;              // segments de la barre au mur (2 s chacun)
+FILL        <- 14.0;   // seconds in the square to fill the bar
+MIN_PLAYERS <- 20;   // players in a team (humans + zombies)
+RATIO       <- 0.5;   // share of living CTs needed in the square
+BAR_STEPS   <- 10;
 BAR_STEP    <- -1;
 BAR_COL     <- "";
-COL_OFF     <- "30 30 30";      // segment éteint (le rayon est additif : sombre = presque invisible)
+COL_OFF     <- "30 30 30";
 COL_NO      <- "255 60 60";
 COL_YES     <- "60 255 90";
 COL_WAIT    <- "160 160 160";
 OPEN        <- true;
 LAST        <- "";
+// normal round: removed when the vote closes (fewer edicts), back next round
+EXTREME_ONLY <- ["extr_fx*", "extr_tornado_maker*", "extr_vl_maker*", "extr_hvn_spot*", "extr_hvn_p*", "extr_hud_text"];
 PROGRESS    <- 0.0;
 
-// appelé par le logic_auto de la map à chaque manche, après le test de l'interrupteur admin
 function Start()
 {
-	// le mode est déjà actif (interrupteur admin, testé par la map à 1,5 s) : pas de vote
 	if (IsOn()) { Hide(); return; }
 	Update();
 }
@@ -38,9 +33,7 @@ function IsOn()
 	return r != null && !NetProps.GetPropBool(r, "m_bDisabled");
 }
 
-function Status() { Say("EXTREME MODE IS " + (IsOn() ? "ON" : "OFF") + " IN THIS ROUND"); }
-
-// [CT vivants dans le carré, CT vivants, joueurs dans une équipe]
+// [living CTs in the square, living CTs, players in a team]
 function Count()
 {
 	local inside = 0, total = 0, players = 0;
@@ -56,12 +49,10 @@ function Count()
 	return [inside, total, players];
 }
 
-// votes nécessaires : 60 % des CT vivants, arrondi au-dessus
 function Needed(c) { return ceil(c[1] * RATIO - 0.001).tointeger(); }
 function Majority(c) { return c[1] > 0 && c[0] >= Needed(c); }
 
-// barre au mur : 10 segments toujours allumés ; ceux du progrès prennent la couleur du vote, les autres restent sombres
-// (un env_beam allumé par TurnOn ne s'affichait pas en jeu ; Color marche, comme sur le carré)
+// wall bar: 10 segments always on, colored by the progress
 function Bar(col)
 {
 	local n = (PROGRESS * BAR_STEPS).tointeger();
@@ -75,11 +66,9 @@ function Bar(col)
 	BAR_COL = col;
 }
 
-// une entité par ligne (extr_vote_text, _text2, _text3) : chacune est placée pour que sa ligne soit centrée sur la zone.
-// Police à chasse fixe : largeur d'un caractère mesurée en jeu (texte de taille 28 : environ 15,4 u).
-TEXT_CX     <- 2600.0;          // centre de la zone de vote
+TEXT_CX     <- 2600.0;
 TEXT_CW     <- 15.4;
-TEXT_FIX    <- -12.0;           // marge à gauche des lettres
+TEXT_FIX    <- -12.0;
 LINES       <- ["", "", ""];
 function Line(n, t, col)
 {
@@ -125,24 +114,20 @@ function Update()
 	EntFireByHandle(self, "RunScriptCode", "Update()", TICK, null, null);
 }
 
-function Announce() { }   // pas de message (sa demande)
-
+// extreme mode starts in this round and stays until the map changes
 function Pass(c)
 {
 	Hide();
-	// valeur gardée par l'interrupteur jusqu'au changement de map (la map la teste au début de chaque manche) ;
-	// Test tout de suite : le mode démarre dans cette manche (il ne touche que les boss de fin, encore loin)
 	EntFire("extr_branch", "SetValue", "1");
 	EntFire("extr_branch", "Test", "", 0.05);
+	EntFire("s1_horn_sound", "PlaySound");   // map horn
 	Say("VOTE PASSED - " + c[0] + " OF " + c[1] + " HUMANS - EXTREME MODE IS ON UNTIL THE MAP CHANGES");
 }
 
 function Close()
 {
-	if (!OPEN) return;
-	local c = Count();
-	Hide();
-	// pas de message à la fin du vote (sa demande)
+	if (!IsOn()) foreach (n in EXTREME_ONLY) EntFire(n, "Kill");
+	if (OPEN) Hide();
 }
 
 function Hide()
@@ -150,6 +135,7 @@ function Hide()
 	OPEN = false;
 	EntFire("extr_vote_text*", "Kill");
 	EntFire("extr_vote_beam*", "Kill");
+	EntFire("extr_vcorner_*", "Kill");
 	EntFire("extr_vbar_*", "Kill");
 }
 

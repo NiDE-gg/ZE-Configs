@@ -1,62 +1,40 @@
-// =====================================================================================================================
-// hpbar.nut — barre de vie façon Elden Ring / Dark Souls au-dessus des NPC v2 de ze_djinn (copie de celle de ze_umbra).
-// Seuls changent : les types de NPC (golem, urkul), le décalage vers l'avant (fx) et le dossier.
-// Fichier à part : il ne modifie aucun script NPC. Il lit la vie de chaque NPC inscrit dans ::KNIGHT_V2 (registre du
-// cœur v2) et dessine au-dessus du modèle :
-//     rouge = vie restante | jaune = dégâts récents (reste un instant puis se vide) | sombre = vie perdue
-//     + un contour sombre au milieu, les couleurs posées de chaque côté : même barre vue de devant et de derrière
-// La barre n'apparaît qu'au premier coup reçu et disparaît après HIDE_AFTER s sans dégât (comme dans Dark Souls).
-// Elle est accrochée au modèle : elle le suit et se tourne avec lui (il fait face à sa cible).
-// Cachée = supprimée (aucune entité gardée) ; elle est recréée au coup suivant.
-// Taille par NPC (TYPES) : hauteur = au-dessus de la tête du modèle (échelle comprise), longueur selon sa largeur.
-//
-// Vie lue : PV de la hitbox (func_physbox), sauf Andre dont la vie est le math_counter andre_health_count de la map
-// (départ 20, +130 par humain qui touche s1_multiple_andre, -10 par coup) : on refait le même compte en écoutant ces
-// deux sorties (ajoutées à côté de celles de la map, rien n'est retiré ni modifié).
-//
-// Lancement : un logic_script ajouté par le stripper (vscripts ze_djinn/hpbar.nut) -> relancé à chaque round.
-// Aucun fichier à télécharger : matériau du jeu de base (debug/debugvertexcolor).
-// =====================================================================================================================
+// hpbar.nut - health bar above golems and urkuls (1 sprite + beams), shown on damage, hidden after 8 s.
+// Game material only, nothing to download.
 
 if ("HPB_Clear" in getroottable()) ::HPB_Clear();
 
 ::HPB <- {
-	// h = hauteur au-dessus de l'origine du modèle, len = longueur, w = épaisseur (sinon WIDTH)
 	TYPES = {
-		// h = hauteur au-dessus de l'origine du modèle ; fx = vers l'avant du modèle (la tête de l'urkul est loin devant son origine)
 		golem_       = { h = 360.0, len = 200.0, w = 1.2 }
 		urkul_       = { h = 270.0, len = 200.0, w = 1.2, fx = 110.0 }
 	}
-	MATERIAL     = "debug/debugvertexcolor.vmt" // matériau du jeu de base (blanc, opaque, couleur du faisceau) : rien à télécharger
-	WIDTH        = 0.75                     // épaisseur par défaut (≈ 2 px à 300 u)
-	RIM          = 0.3                      // contour (dépasse de ça de chaque côté)
-	SIDE         = 0.25                     // écart entre le contour (au milieu) et les couleurs, devant et derrière.
-	                                        // Plus petit que RIM : même vue d'en dessous, la face arrière ne dépasse pas
-	COL_HP       = "150 20 20"              // rouge Elden Ring
-	COL_LAG      = "196 164 84"             // jaune pâle des dégâts récents
-	COL_EMPTY    = "20 19 19"               // fond sombre : contour et vie perdue
-	LAG_HOLD     = 0.9                      // le jaune reste ce temps-là après un coup
-	LAG_SPEED    = 0.55                     // puis se vide (fraction de barre par seconde)
+	MATERIAL     = "debug/debugvertexcolor.vmt"
+	WIDTH        = 0.75
+	RIM          = 0.3
+	SIDE         = 0.25
+	COL_HP       = "150 20 20"
+	COL_LAG      = "196 164 84"
+	COL_EMPTY    = "20 19 19"
+	LAG_HOLD     = 0.9
+	LAG_SPEED    = 0.55
 	HIDE_AFTER   = 8.0
-	DEATH_LINGER = 0.8                      // la barre vide reste ce temps après la mort
+	DEATH_LINGER = 0.8
 	TICK         = 0.05
-	SCAN         = 0.25                     // recherche des NPC touchés (s) ; les barres affichées bougent à chaque TICK
-	MAX_BARS     = 16                       // barres affichées en même temps (13 entités chacune) : au-delà, pas de nouvelle
-	bars   = {}                             // npc -> barre affichée
-	maxes  = {}                             // npc -> vie max vue
-	seen   = {}                             // npc -> vie au moment où la barre a été cachée (recréée en dessous)
-	hits   = {}                             // npc -> coups comptés (NPC à compteur)
-	adds   = {}                             // nom du trigger -> nombre de déclenchements comptés
-	hooked = {}                             // nom du trigger -> déjà écouté
+	SCAN         = 0.25
+	MAX_BARS     = 16
+	bars   = {}
+	maxes  = {}
+	seen   = {}
+	hits   = {}
+	adds   = {}
+	hooked = {}
 	n      = 0
 	hook_t = -1.0
 	scan_t = -1.0
-	off    = false                          // round fini : plus de barres jusqu'au prochain round
+	off    = false
 	mgr    = null
 };
 
-// ---------------------------------------------------------------------------------------------------------------------
-// position monde d'un point de la barre : y le long de la gauche du modèle (+Y local), x vers l'avant, h de hauteur
 ::HPB_World <- function(model, y, x, h, fx = 0.0)
 {
 	x += fx;
@@ -67,9 +45,6 @@ if ("HPB_Clear" in getroottable()) ::HPB_Clear();
 
 ::HPB_Point <- function(model, name, y, x, h, fx = 0.0)
 {
-	// extrémité de faisceau : sprite invisible (envoyé aux clients, donc le faisceau le suit côté client sans saccade).
-	// CS:S n'a pas SetParent en VScript -> input SetParent (garde la position monde) ; ensuite SetAbsOrigin suffit
-	// pour le déplacer, même parenté.
 	local s = SpawnEntityFromTable("env_sprite", {
 		targetname = name, model = "sprites/glow01.spr", rendermode = 5, renderamt = 0, scale = 0.01,
 		spawnflags = 1, origin = ::HPB_World(model, y, x, h, fx) });
@@ -93,12 +68,9 @@ if ("HPB_Clear" in getroottable()) ::HPB_Clear();
 	local w = ("w" in spec) ? spec.w : H.WIDTH;
 	local half = len * 0.5;
 	local fx = ("fx" in spec) ? spec.fx : 0.0;
-	// le NPC regarde vers +X local : sa droite (-Y) est à gauche pour le joueur en face -> la barre part de -Y
 	local b = {
 		model = sc.MODEL, hitbox = sc.HITBOX, spec = spec, len = len, h = h, f = f0, lag = f0, hold = 0.0,
 		last = Time(), shown = false, dead = -1.0, ents = [], faces = [], beams = [] };
-	// fond sombre au milieu (plus large : il fait le contour ET la partie vide), puis rouge et jaune côte à côte sur
-	// chaque face ; matériau opaque -> la profondeur règle la superposition. 13 entités par barre.
 	b.ents.push(::HPB_Point(sc.MODEL, id + "r0", -half - H.RIM, 0.0, h, fx));
 	b.ents.push(::HPB_Point(sc.MODEL, id + "r1", half + H.RIM, 0.0, h, fx));
 	b.beams.push(::HPB_Beam(id + "rim", id + "r0", id + "r1", H.COL_EMPTY, w + 2.0 * H.RIM));
@@ -148,8 +120,6 @@ if ("HPB_Clear" in getroottable()) ::HPB_Clear();
 	return ::HPB.TYPES[sc.NAME_PREFIX];
 }
 
-// mort = hitbox cassée / entités supprimées / état DEAD du cœur (IS_BROKEN seul ne suffit pas : la map de Mass of
-// Souls le met à true pendant ses attaques att4/att5 pour figer le NPC)
 ::HPB_Dead <- function(npc, sc)
 {
 	if (!npc.IsValid() || sc == null) return true;
@@ -157,14 +127,12 @@ if ("HPB_Clear" in getroottable()) ::HPB_Clear();
 	return ("STATE" in sc) && ("ST_DEAD" in sc) && sc.STATE == sc.ST_DEAD;
 }
 
-// vie ajoutée par humain (Andre) : même calcul que extreme.nut quand le mode extrême est actif
 ::HPB_PerHuman <- function(c)
 {
 	if (("EXTR_ON" in getroottable()) && ::EXTR_ON) return (c.add * ::EXTR.BOSS_HP + 0.5).tointeger();
 	return c.add;
 }
 
-// vie actuelle : PV de la hitbox, ou compte refait du math_counter (Andre)
 ::HPB_Life <- function(npc, sc, spec)
 {
 	if (!("counter" in spec)) return sc.HITBOX.GetHealth();
@@ -175,7 +143,6 @@ if ("HPB_Clear" in getroottable()) ::HPB_Clear();
 	return v < 0 ? 0 : v;
 }
 
-// écoute (en plus de la map) les coups sur la hitbox d'un NPC à compteur
 ::HPB_HookHits <- function(npc, sc)
 {
 	::HPB.hits[npc] <- 0;
@@ -183,11 +150,10 @@ if ("HPB_Clear" in getroottable()) ::HPB_Clear();
 	h.ValidateScriptScope();
 	local hs = h.GetScriptScope();
 	hs.HPB_NPC <- npc;
-	hs.HPB_Hit <- function() { if (HPB_NPC in ::HPB.hits) ::HPB.hits[HPB_NPC]++; };   // appelée dans le scope de la hitbox
+	hs.HPB_Hit <- function() { if (HPB_NPC in ::HPB.hits) ::HPB.hits[HPB_NPC]++; };
 	h.ConnectOutput("OnHealthChanged", "HPB_Hit");
 }
 
-// écoute (en plus de la map) les triggers qui ajoutent de la vie (ex. s1_multiple_andre)
 ::HPB_HookAdds <- function()
 {
 	foreach (pre, spec in ::HPB.TYPES)
@@ -211,7 +177,6 @@ if ("HPB_Clear" in getroottable()) ::HPB_Clear();
 {
 	foreach (k, b in ::HPB.bars) ::HPB_Kill(b);
 	::HPB.bars = {};
-	if (::HPB.mgr != null && ::HPB.mgr.IsValid()) ::HPB.mgr.Kill();
 	::HPB.mgr = null;
 }
 
@@ -224,12 +189,11 @@ if ("HPB_Clear" in getroottable()) ::HPB_Clear();
 
 	if (now - H.hook_t > 1.0) { H.hook_t = now; ::HPB_HookAdds(); }
 
-	// NPC inscrits : on note leur vie max ; la barre n'est créée qu'au premier coup (pas d'entités en trop)
-	if (now < H.scan_t) H.scan_t = now;                                // l'horloge repart à 0 au changement de map
+	if (now < H.scan_t) H.scan_t = now;
 	if (now - H.scan_t >= H.SCAN && ("KNIGHT_V2" in getroottable()))
 	{
 		H.scan_t = now;
-		foreach (t in [H.maxes, H.seen, H.hits])                       // NPC retirés par la map sans barre
+		foreach (t in [H.maxes, H.seen, H.hits])
 		{
 			local old = [];
 			foreach (k, v in t) if (!k.IsValid()) old.push(k);
@@ -246,8 +210,8 @@ if ("HPB_Clear" in getroottable()) ::HPB_Clear();
 			local hp = ::HPB_Life(npc, sc, spec);
 			if (!(npc in H.maxes) || hp > H.maxes[npc]) H.maxes[npc] <- hp;
 			if (!(npc in H.seen) || hp > H.seen[npc]) H.seen[npc] <- hp;
-			if (hp >= H.seen[npc]) continue;                           // pas (re)touché
-			if (H.bars.len() >= H.MAX_BARS) continue;                  // plafond d'entités : elle viendra au coup suivant
+			if (hp >= H.seen[npc]) continue;
+			if (H.bars.len() >= H.MAX_BARS) continue;
 			H.bars[npc] <- ::HPB_Make(sc, spec, H.seen[npc].tofloat() / H.maxes[npc]);
 		}
 	}
@@ -269,12 +233,12 @@ if ("HPB_Clear" in getroottable()) ::HPB_Clear();
 		if (b.dead >= 0.0 && (now - b.dead > H.DEATH_LINGER || !b.model.IsValid())) { gone.push(npc); continue; }
 
 		local moved = false;
-		if (f < b.f - 0.0001)                       // coup reçu
+		if (f < b.f - 0.0001)
 		{
 			b.f = f; b.hold = now + H.LAG_HOLD; b.last = now; moved = true;
 			::HPB_Show(b, true);
 		}
-		else if (f > b.f + 0.0001)                  // soin / vie ajoutée
+		else if (f > b.f + 0.0001)
 		{
 			b.f = f; moved = true;
 			if (b.lag < f) b.lag = f;
@@ -306,8 +270,7 @@ if ("HPB_Clear" in getroottable()) ::HPB_Clear();
 	return H.TICK;
 }
 
-// Fin de round : toutes les barres sont supprimées tout de suite. Le redémarrage recrée d'un coup toutes les entités de
-// la map ; les nôtres sont ainsi libérées plusieurs secondes avant (aucun edict en plus à ce moment-là).
+// round end: every bar is removed at once
 ::HPB_RoundEnd <- function()
 {
 	local H = ::HPB;
@@ -321,8 +284,7 @@ if (!("HPB_EV_ROUND" in getroottable()))
 	__CollectGameEventCallbacks(::HPB_EV_ROUND);
 }
 
-::HPB.mgr = SpawnEntityFromTable("info_target", { targetname = "hpb_manager" });
-::HPB.mgr.ValidateScriptScope();
-::HPB.mgr.GetScriptScope().HPB_Tick <- function() { return ::HPB_Think(); };
-AddThinkToEnt(::HPB.mgr, "HPB_Tick");
-printl("[hpbar] barres de vie actives (" + ::HPB.TYPES.len() + " types de NPC)");
+// the loop runs on this logic_script (no extra entity)
+::HPB.mgr = self;
+function HPB_Tick() { return ::HPB_Think(); }
+AddThinkToEnt(self, "HPB_Tick");
