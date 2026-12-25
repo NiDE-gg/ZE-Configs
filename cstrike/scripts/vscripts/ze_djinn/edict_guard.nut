@@ -3,8 +3,8 @@
 // Round end: attacks, dropped weapons, ragdolls and everything spawned during the round are removed
 // before the map restarts.
 
-CAP         <- 1000;     // extra attacks are skipped above
-MAP_CAP     <- 1050;     // next map attack waits above
+CAP         <- 1400;     // extra attacks are skipped above
+MAP_CAP     <- 1450;     // next map attack waits above
 MAP_WAIT    <- 8.0;      // longest wait (s)
 CLEAN_EVERY <- 5.0;      // dropped weapons removed (boss fight)
 BASE_DELAY  <- 5.0;      // round start: entities alive at this time are kept at round end
@@ -23,7 +23,7 @@ BASE       <- null;      // entindex -> handle at round start
 OVER       <- false;
 OVER_N     <- 0;
 
-COST <- { over1 = 110, over2 = 110, over3 = 110, ring = 70, tornado = 32, tornado2 = 64, rez = 32 };
+COST <- { over1 = 110, over2 = 110, over3 = 110, ring = 70, tornado = 32, tornado2 = 64, rez = 32, npc = 12 };
 
 // boss attacks and NPCs, removed by name at round end
 ATTACKS <- ["kml", "try", "fsq", "pads", "rez", "jlk", "hze", "hwx", "abxz", "sklm", "mze", "bry", "brpz", "stack", "nvb",
@@ -80,7 +80,6 @@ function RoundEnd()
 	if (OVER) return;
 	OVER = true;
 	Count();
-	printl("[edict_guard] round end: " + N_EDICT + " edicts before cleanup");
 	EntFire("extr_timer_over*", "Disable");
 	Sweep();
 }
@@ -167,6 +166,24 @@ function Fireball()
 	if (n < 1) return;
 	RESERVED += n * 3;
 	EntFire("extr_fireball", "RunScriptCode", "Wave(" + n + ")");
+}
+
+// small random wave during the fight
+function FireballRandom()
+{
+	if (OVER) return;
+	local n = RandomInt(5, 8), room = (CAP - EFF - RESERVED) / 3;
+	if (n > room) n = room;
+	if (n < 1) return;
+	RESERVED += n * 3;
+	EntFire("extr_fireball", "RunScriptCode", "Wave(" + n + ")");
+}
+
+// golem or urkul from the map spawn points of the boss
+function Npc(n)
+{
+	for (local i = 0; i < n; i++)
+		if (Can("npc")) EntFire("phase3_npc_maker" + (i % 2 + 1), "ForceSpawn", "", i * 1.5);
 }
 
 // one listener per map, aimed at the guard of the current round

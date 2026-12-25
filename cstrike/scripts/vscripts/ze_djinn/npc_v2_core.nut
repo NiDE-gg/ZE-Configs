@@ -340,7 +340,6 @@ function OnPostSpawn()
 	LOCO = {};
 	foreach (a in [ANIM_IDLE, ANIM_RUN, ANIM_WALK]) LOCO[a.tolower()] <- true;
 	foreach (a in LOCO_ANIMS) LOCO[a.tolower()] <- true;
-	CheckAnims();
 
 	local now = Time();
 	LAST_THINK = now;
@@ -353,16 +352,6 @@ function OnPostSpawn()
 		SPAWN_END = now + SPAWN_TIME;
 		SetAnim(SPAWN_ANIM);
 	}
-}
-
-function CheckAnims()
-{
-	if (MODEL == null || !MODEL.IsValid()) return;
-	local l = [ANIM_IDLE, ANIM_RUN, ANIM_WALK, ANIM_DEATH];
-	if (STUN_ANIM != "") l.push(STUN_ANIM);
-	if (SPAWN_ANIM != "") l.push(SPAWN_ANIM);
-	foreach (a in l)
-		if (MODEL.LookupSequence(a) < 0) printl("[npc_v2] " + NAME_PREFIX + " : missing animation '" + a + "' in " + MODEL.GetModelName());
 }
 
 function FindHitboxes()
@@ -869,7 +858,7 @@ function CheckStuck(now, moveDir)
 	STUCK_NEXT = now + STUCK_CHECK;
 }
 
-function testThink()
+function NpcThink()
 {
 	if (STATE == ST_DEAD || IS_REMOVED || self == null || !self.IsValid()) return 99999;
 	local now = Time();

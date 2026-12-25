@@ -1,11 +1,11 @@
-// fireball.nut - obelisk boss, phase change: fireballs aimed at living CTs (map pieces, damage by the map trigger_hurt).
+// fireball.nut - obelisk boss: fireballs aimed at where living CTs are running to (map pieces, damage by the map trigger_hurt).
 // Start: extr_fireball,RunScriptCode,Wave()
 
 START  <- Vector(1732, 9024, -2600);
 FLOOR  <- -3070.0;
-SPEED  <- 600.0;
+SPEED  <- 850.0;
 COUNT  <- 10;   // balls per wave, 3 entities each
-DAMAGE <- 100;
+DAMAGE <- 110;
 MISS   <- 300.0;   // spread of the spare balls when fewer CTs than balls
 SPREAD <- 0.6;
 SOUND  <- "ambient/fire/ignite.wav";
@@ -39,7 +39,10 @@ function Shoot(idx, miss)
 {
 	local p = EntIndexToHScript(idx);
 	if (p == null || !p.IsValid() || !p.IsAlive()) return;
-	local aim = p.GetOrigin() + Vector(0, 0, 40);
+	local aim = p.GetOrigin() + Vector(0, 0, 40), v = p.GetAbsVelocity();
+	v.z = 0;
+	local pos = aim;
+	for (local i = 0; i < 3; i++) aim = pos + v * ((aim - START).Length() / SPEED + 0.05);
 	if (miss) { local a = RandomFloat(0.0, 6.283); local r = RandomFloat(100.0, MISS); aim += Vector(cos(a) * r, sin(a) * r, 0); }
 	local d = aim - START;
 	local len = d.Length();

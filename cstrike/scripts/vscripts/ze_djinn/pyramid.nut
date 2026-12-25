@@ -1,60 +1,33 @@
-// pyramid.nut - pyramid item (on redsq_break): players caught inside the block are moved out.
+// pyramid.nut - pyramid item (on redsq_break): spawn straight in front of the holder, never on them. No player is moved.
+// The game spawns this block aligned to the map: seen diagonally, its corner covered the holder.
 
-CHECK_TIME  <- 0.1;
-SOLID_MASK  <- 0x1400B;
+HALF   <- 320.0;   // half size of the base
+GAP    <- 68.0;    // holder to the base
+HEIGHT <- 200.0;   // feet to the block center
 
-function OnPostSpawn() { EntFireByHandle(self, "RunScriptCode", "Check()", 0.0, null, null); }
-
-function Hull(p, from, to, ign)
+function Place(turn)
 {
-	local t = { start = from, end = to, hullmin = p.GetBoundingMins(), hullmax = p.GetBoundingMaxs(), mask = SOLID_MASK, ignore = ign };
-	TraceHull(t);
-	return t;
-}
-
-function Free(t) { return t.fraction >= 1.0 && !(("startsolid" in t) && t.startsolid); }
-
-function Inside(p)
-{
-	local o = p.GetOrigin();
-	local t = Hull(p, o, o + Vector(0, 0, 0.1), p);
-	return (("startsolid" in t) && t.startsolid) && ("enthit" in t) && t.enthit == self;
-}
-
-// nearest free spot around (no wall in between, ground below), else on top of the slope
-function PushOut(p)
-{
-	local o = p.GetOrigin(), c = self.GetOrigin();
-	local a0 = atan2(o.y - c.y, o.x - c.x);
-	for (local d = 16.0; d <= 416.0; d += 16.0)
-		for (local i = 0; i < 16; i++)
-		{
-			local a = a0 + ((i % 2 == 0) ? 1 : -1) * ((i + 1) / 2) * 0.3926991;
-			local q = o + Vector(cos(a) * d, sin(a) * d, 4);
-			if (!Free(Hull(p, q, q + Vector(0, 0, 0.1), p))) continue;
-			if (Hull(p, o + Vector(0, 0, 4), q, self).fraction < 1.0) continue;
-			if (Hull(p, q, q - Vector(0, 0, 80), p).fraction >= 1.0) continue;
-			return Move(p, q);
-		}
-	for (local h = 16.0; h <= 416.0; h += 16.0)
+	local w = Entities.FindByName(null, "human_pyramid_elite");
+	local o = (w != null) ? w.GetOwner() : null;
+	if (o == null) o = Entities.FindByName(null, "player_human_pyramid");
+	if (o == null) o = w;
+	if (o == null) return;
+	local yaw = o.IsPlayer() ? o.EyeAngles().y : o.GetAbsAngles().y;
+	local r = yaw * PI / 180.0, dir = Vector(cos(r), sin(r), 0), side = 1.0;
+	if (turn)
 	{
-		local q = o + Vector(0, 0, h);
-		if (Free(Hull(p, q, q + Vector(0, 0, 0.1), p))) return Move(p, q);
+		self.SetAbsAngles(QAngle(0, yaw, 0));
+		local d = self.GetAbsAngles().y * PI / 180.0 - r;
+		if (cos(d) < 0.999) turn = false;
 	}
-	return false;
+	// not turned: far enough for the map-aligned base
+	if (!turn) side = fabs(dir.x) > fabs(dir.y) ? fabs(dir.x) : fabs(dir.y);
+	self.SetAbsOrigin(o.GetOrigin() + dir * ((HALF + GAP) / side) + Vector(0, 0, HEIGHT));
 }
 
-function Move(p, q)
+function OnPostSpawn()
 {
-	p.SetAbsOrigin(q);
-	p.SetAbsVelocity(Vector(0, 0, 0));
-	return true;
-}
-
-function Check()
-{
-	if (self == null || !self.IsValid()) return;
-	for (local p = null; (p = Entities.FindByClassname(p, "player")) != null; )
-		if (p.IsAlive() && (p.GetOrigin() - self.GetOrigin()).Length() < 520.0 && Inside(p)) PushOut(p);
-	EntFireByHandle(self, "RunScriptCode", "Check()", CHECK_TIME, null, null);
+	Place(false);
+	// the block resets its angles when it spawns: turned right after
+	EntFireByHandle(self, "RunScriptCode", "Place(true)", 0.0, null, null);
 }

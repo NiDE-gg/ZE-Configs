@@ -11,7 +11,8 @@ TW_DIST     <- 1600.0;
 
 FB_SPEED    <- 900.0;
 FB_DIST     <- 1800.0;
-FB_DAMAGE   <- 200;
+FB_DAMAGE   <- 110;
+FB_BURN     <- 6;
 
 SND_USE     <- "djinn/item_use.mp3";
 SND_FIRE    <- "ambient/fire/ignite.wav";
@@ -19,6 +20,8 @@ PrecacheSound(SND_USE);
 PrecacheSound(SND_FIRE);
 
 TYPES <- ["tornado", "fireball"];
+COOLDOWN <- { tornado = 60.0, fireball = 50.0 };   // same as the Stripper and EntWatch
+HAVAN <- false;   // big Havan fight: items locked
 HELD <- {};
 N <- 0;
 
@@ -57,6 +60,7 @@ function HeldFireball() { Held("fireball"); }
 // every 0.1 s: E key of the holder; holder dead or no longer a zombie -> item removed
 function Think()
 {
+	if (HAVAN) LockAll();
 	foreach (type, h in HELD)
 	{
 		if (h == null) continue;
@@ -74,7 +78,7 @@ function Think()
 		}
 		if (p.GetName() != "player_zm_" + type) p.KeyValueFromString("targetname", "player_zm_" + type);
 		local down = (NetProps.GetPropInt(p, "m_nButtons") & 32) != 0;
-		if (down && !h.pressed)
+		if (down && !h.pressed && !HAVAN)
 		{
 			local b = Entities.FindByName(null, "zm_" + type + "_button");
 			if (b != null && !NetProps.GetPropBool(b, "m_bLocked"))
@@ -87,10 +91,29 @@ function Think()
 
 LAST_USE <- {};
 
+// a cooldown ending during the fight does not unlock the item
+function LockAll()
+{
+	foreach (type in TYPES)
+	{
+		local b = Entities.FindByName(null, "zm_" + type + "_button");
+		if (b != null && !NetProps.GetPropBool(b, "m_bLocked")) EntFireByHandle(b, "Lock", "", 0.0, null, null);
+	}
+}
+
+// boss dead: an item still on cooldown stays locked until its end
+function HavanLock(on)
+{
+	HAVAN = on;
+	if (on) { LockAll(); return; }
+	foreach (type in TYPES)
+		if (!(type in LAST_USE) || Time() - LAST_USE[type] >= COOLDOWN[type]) EntFire("zm_" + type + "_button", "Unlock");
+}
+
 function Use(type)
 {
 	local p = Holder(type);
-	if (p == null || !p.IsAlive()) return;
+	if (HAVAN || p == null || !p.IsAlive()) return;
 	if (type in LAST_USE && Time() - LAST_USE[type] < 1.0) return;
 	LAST_USE[type] <- Time();
 	if (type == "tornado") Tornado(p);
@@ -145,7 +168,7 @@ function Fireball(p)
 		  filtername = "filter_humans", damage = FB_DAMAGE, damagecap = 20, damagetype = 1024, damagemodel = 0, nodmgforce = 0 }, pos,
 		"custom_particle_230", pos, Yaw(p), FB_DIST, FB_SPEED);
 	local h = Entities.FindByName(null, id + "h");
-	if (h != null) EntFireByHandle(h, "AddOutput", "OnStartTouch !activator:IgniteLifetime:5:0:-1", 0.0, null, null);
+	if (h != null) EntFireByHandle(h, "AddOutput", "OnStartTouch !activator:IgniteLifetime:" + FB_BURN + ":0:-1", 0.0, null, null);
 	EmitSoundOn(SND_FIRE, m);
 }
 
