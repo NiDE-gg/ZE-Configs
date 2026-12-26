@@ -23,7 +23,7 @@ if (!("self" in this) && ("EntityThisFixer" in getroottable()) && ::EntityThisFi
 
 // CS:S port: the last Reno's HP x this, on top of BOSS_HP_SCALE (cosmov6.nut). First phase = the laser throws on his
 // path, second phase = after it (rocks, fast flying): 3.0 = +200 %
-::RENO_HP_SCALE <- 0.64;    // first phase (lasers on his path): was 1.5, -50 % and then -15 % more
+::RENO_HP_SCALE <- 0.48;    // first phase (the dodging lasers): was 1.5, -50 %, -15 % (0.64), then -25 % (stripper 1.2)
 ::RENO_HP_SCALE_2 <- 1.5;  // was 3.0 (-50 %)
 RenoHpScaleNow <- ::RENO_HP_SCALE;
 // CS:S port: the crouch lasers (1891 on Reno's path, 1895 in the last phase) are ::RENO_LASER_CSS_DROP lower (cosmov6.nut)

@@ -103,6 +103,10 @@ g_fDistance <- 56.0;
 g_fTimeMax <- g_fDistance_Grab / g_fSpeed;
 g_fDistance_UpBoost <- 300;
 g_fUnGrab_Velocity <- 0.75;
+// CS:S (fix48): blocked-pull check - less than this much closer to the hook point in one tick = something stops him
+g_fHookMinStep <- 8.0;
+g_fHookLastDist <- 0.0;
+g_fHookCheckTime <- 0.0;
 
 PickupPending <- null;    // CS:S: the player the item knife was just moved to (pickup not confirmed yet)
 PickupTrigger <- null;    // CS:S: the touched pickup trigger, destroyed once the pickup is confirmed
@@ -247,13 +251,32 @@ function Tick()
 
         if (g_bTicking)
         {
-            if (GetDistance3D(g_vecHookOrigin_Start, Owner.GetOrigin()) < g_fDistance)
+            local dist = GetDistance3D(g_vecHookOrigin_Start, Owner.GetOrigin());
+            // CS:S (fix48): is the pull still getting him closer? (measured once per ~tick, by time)
+            local blocked = false;
+            if (Time() - g_fHookCheckTime >= 0.04)
+            {
+                blocked = (g_bFlyTime >= 0.05 && g_fHookLastDist - dist < g_fHookMinStep);
+                g_fHookLastDist = dist;
+                g_fHookCheckTime = Time();
+            }
+
+            if (dist < g_fDistance)
             {
                 Owner.SetVelocity(Vector(0, 0, g_fDistance_UpBoost));
                 UnHook();
             }
-            else if (g_bFlyTime > g_fTimeMax)
+            // CS:S (fix48): out of time, or something he can't pass stops the pull (an invisible clip, a door, an overhang,
+            // the ceiling). Before, the full 1000 u/s pull kept pushing him up along it and was let go at full speed:
+            // he was thrown high into the air on the spot. Now he's let go with at most the normal arrival boost.
+            else if (blocked || g_bFlyTime > g_fTimeMax)
             {
+                local vel = Owner.GetVelocity();
+                vel.x = vel.x * g_fUnGrab_Velocity;
+                vel.y = vel.y * g_fUnGrab_Velocity;
+                if (vel.z > g_fDistance_UpBoost)
+                    vel.z = g_fDistance_UpBoost;
+                Owner.SetVelocity(vel);
                 UnHook();
             }
             else
@@ -266,6 +289,10 @@ function Tick()
                 g_bFlyTime += 0.05;
             }
         }
+        // CS:S (fix46): keep the holder hidden like Red XIII - other code (the spawn trigger's human reset, perks,
+        // plugins) switched him back, so he was seen next to Yuffie
+        if(NetProps.GetPropInt(Owner, "m_nRenderMode") != 10)
+            Owner.__KeyValueFromInt("rendermode", 10);
         PortSetText(g_hText, "HP: " + Hbox.GetHealth(), 0, Owner, Owner);
         EntFireByHandle(g_hText, "Display", "", 0, Owner, Owner);
         //printDebug();
@@ -394,7 +421,9 @@ function TryToHook()
     // EntFireByHandle(Rock,"Forcespawn","",2,null,null);
     // EntFireByHandle(Effect,"Stop","",3,null,null);
 
-    local vecOrigin = Trace(Owner.EyePosition(), g_hEye.GetForwardVector(), 10000, Hbox);
+    local vecOrigin = HookTrace(Owner.EyePosition(), g_hEye.GetForwardVector());
+    if (vecOrigin == null)      // CS:S (fix49): invisible wall or sky - no hook, no cooldown
+        return;
     if (GetDistance3D(vecOrigin, Owner.EyePosition()) > g_fDistance_Grab)
     {
         return;
@@ -422,6 +451,39 @@ function TryToHook()
 
     g_bTicking = true;
     g_bFlyTime = 0.0;
+    g_fHookLastDist = GetDistance3D(g_vecHookOrigin_Start, Owner.GetOrigin());   // CS:S (fix48)
+    g_fHookCheckTime = Time();
+}
+
+// CS:S (fix48/49): where the hook catches. TraceLine only sees the world: it went through invisible player clips
+// (88 in this map) and doors / brush walls, so the hook caught the wall behind them and the pull pressed him into
+// something he can't pass. Now it catches on what he can see (world, props, doors, brush walls), never on players.
+// fix49: an invisible wall (a player clip with nothing visible right behind it) or the sky: no hook at all, so the
+// rope can't be used to climb clips or the skybox. A clip hugging a visible surface (around rocks / props) still counts
+// as that surface. null = can't hook there.
+g_fHookClipGap <- 48.0;
+function HookTrace(origin, dir)
+{
+    if (!("TraceLineEx" in getroottable()))
+        return Trace(origin, dir, 10000, Hbox);
+
+    local end = origin + dir * 10000;
+    local vis = { start = origin, end = end, mask = 0x400B, ignore = Hbox };    // SOLID | WINDOW | GRATE | MOVEABLE
+    local all = { start = origin, end = end, mask = 0x1400B, ignore = Hbox };   // the same + PLAYERCLIP
+    TraceLineEx(vis);
+    TraceLineEx(all);
+    if (!("pos" in vis) || !("pos" in all))
+        return Trace(origin, dir, 10000, Hbox);
+    if (("startsolid" in all) && all.startsolid)
+        return vis.pos;
+
+    // the sky / skybox walls (SURF_SKY2D | SURF_SKY) and invisible solid walls (SURF_NODRAW: toolsinvisible, nodraw)
+    if (("surface_flags" in vis) && (vis.surface_flags & 0x86))
+        return null;
+    // a player clip in front of what he sees, not right on it = an invisible wall
+    if ((vis.pos - origin).Length() - (all.pos - origin).Length() > g_fHookClipGap)
+        return null;
+    return all.pos;
 }
 
 function UnHookPre()

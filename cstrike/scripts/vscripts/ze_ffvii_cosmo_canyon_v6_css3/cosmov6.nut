@@ -4373,6 +4373,7 @@ function UseUltimate()
 
 	if(result == -1)
 		return;
+	item_owner.used++;	// CS:S (fix46): see NewOwner
 	if (ENT_WATCH_ENABLE)
 	{
 		ClientPrint(null, 3, "\x07FFFFFF***\x0740FF3D "+pl.name+"\x07FFFFFF {\x07FD3F3F"+pl.steamid+"\x07FFFFFF} used\x0740FF3D Ultima\x07FFFFFF "+((lvl==3) ? RED : (lvl==2) ? YELLOW : GREEN)+""+((lvl != null) ? lvl : 0)+"\x07FFFFFF level ***");
@@ -9789,6 +9790,7 @@ class ItemOwner
 
 	count = 1;
 	maxcount = 1;
+	used = 0;	// CS:S: uses already spent on this materia (Ultima) - picking it up again must not refill them
 
 	//1 нажал кд
 	//2 пару юзов
@@ -9971,8 +9973,16 @@ constructor(_name)
 		else if(this.name_right == "ultimate")
 		{
 			this.type = 2;
-			this.count = (_owner.item_buff_doble) ? 2 : 1;
-			this.maxcount = this.count;
+			this.maxcount = (_owner.item_buff_doble) ? 2 : 1;
+			// CS:S (fix46): the uses stay spent - dropping it and picking it up again gave the uses back (with
+			// W-magic: use, drop, pick up = 2 uses again, every 80 s, forever)
+			this.count = this.maxcount - this.used;
+			if (this.count <= 0)
+			{
+				this.count = 0;
+				this.canUse = false;
+				this.cd = "E";		// EntWatch HUD: [E]
+			}
 			this.lvl = _owner.ultimate_lvl;
 			if (CLASSIC_MOD)
 			{
