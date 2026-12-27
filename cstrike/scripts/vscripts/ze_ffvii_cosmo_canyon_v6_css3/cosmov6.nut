@@ -10084,8 +10084,21 @@ constructor(_name)
 				}
 			}
 
-			EntFireByHandle(this.weapon, "ToggleCanBePickedUp", "", 0, null, null);
-			EntFireByHandle(this.weapon, "ToggleCanBePickedUp", "", 0.5, null, null);
+			// CS:S (fix50): a shop materia (GetItem) is picked up before its ItemOwner looks for the gun by name, and once
+			// picked up the gun is not found by that name any more: weapon stayed null and every drop / infection of its
+			// holder printed "DoEntFire was passed an invalid entity instance". The button's SetWeapon (OnPlayerPickup)
+			// keeps the real gun: use it.
+			if (this.weapon == null || !this.weapon.IsValid())
+			{
+				local bs = (this.button != null && this.button.IsValid()) ? this.button.GetScriptScope() : null;
+				if (bs != null && ("Weapon" in bs) && bs.Weapon != null && bs.Weapon.IsValid())
+					this.weapon = bs.Weapon;
+			}
+			if (this.weapon != null && this.weapon.IsValid())
+			{
+				EntFireByHandle(this.weapon, "ToggleCanBePickedUp", "", 0, null, null);
+				EntFireByHandle(this.weapon, "ToggleCanBePickedUp", "", 0.5, null, null);
+			}
 
 			if(this.name_right == "Red XIII")
 			{
