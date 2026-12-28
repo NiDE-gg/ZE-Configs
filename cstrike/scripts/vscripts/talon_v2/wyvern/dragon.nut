@@ -886,7 +886,7 @@ Talon.Wyvern.Defeated <- function() {}
         dragons.append(d)
         model.ValidateScriptScope()
         model.GetScriptScope().TalonWyvern <- d
-        model.GetScriptScope().TalonThink <- function() { return TalonWyvern.Think() }
+        model.GetScriptScope().TalonThink <- ::TalonGuardianThink
         AddThinkToEnt(model, "TalonThink")
         Talon.Util.Log(format("guardian %s: dragon%d, zone %s, tower top %s", z.name, n,
             (d.zoneBoxes.len() > 0) ? d.zoneBoxes.len() + " box(es) (talon_guard_" + z.name + "_zone)" : format("r %.0f at %s (no _zone volume)", z.radius, z.pos.tostring()),

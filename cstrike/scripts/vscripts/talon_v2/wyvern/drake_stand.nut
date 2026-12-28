@@ -81,7 +81,7 @@
     EntFire("relay_drake_stand", "Trigger", "", 0.0, null)         // (after the log line: the gate splits the fight off there)
     Talon.Sound.On("roar", model, T.DRAKE_VOICE_PITCH)
     model.ValidateScriptScope()
-    model.GetScriptScope().TalonDrakeThink <- function() { return Talon.Drake.Think() }
+    model.GetScriptScope().TalonDrakeThink <- ::TalonDrakeBossThink
     AddThinkToEnt(model, "TalonDrakeThink")
     lastThink = Time()
 }

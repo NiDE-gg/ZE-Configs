@@ -15,8 +15,16 @@
 ::Talon.Ground.Load <- function(mapName)
 {
     G = null
+    // Same as Talon.Field.Load: the grid already in the root table belongs to this map (the VM restarts at every
+    // map), keep it instead of recompiling the 220 KB file at every round start.
+    if (("TalonGround" in getroottable()) && ("TalonGroundMap" in getroottable()) && ::TalonGroundMap == mapName)
+    {
+        G = TalonGround
+        return
+    }
     if ("TalonGround" in getroottable()) delete getroottable().TalonGround
     try { IncludeScript("talon_v2/maps/" + mapName + "_ground.nut") } catch (e) {}
+    ::TalonGroundMap <- mapName
     if (!("TalonGround" in getroottable())) { Talon.Util.Log("no ground grid (maps/" + mapName + "_ground.nut) - traces only"); return }
     G = TalonGround
     Talon.Util.Log(format("ground grid: %d x %d cells of %.0f units", G.nx, G.ny, G.cell))

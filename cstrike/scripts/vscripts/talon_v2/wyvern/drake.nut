@@ -194,7 +194,7 @@
     Talon.Sound.On("roar", model, T.DRAKE_VOICE_PITCH)
     Talon.Director.SetBeat("quiet")                   // phase 1 is the duel: the brood holds off
     model.ValidateScriptScope()
-    model.GetScriptScope().TalonDrakeThink <- function() { return Talon.Drake.Think() }
+    model.GetScriptScope().TalonDrakeThink <- ::TalonDrakeBossThink
     AddThinkToEnt(model, "TalonDrakeThink")
     lastThink = Time()
     Talon.Util.Log(format("Drake: the fight starts (%d humans, %.0f health)", n, hpMax))
@@ -2325,7 +2325,7 @@
     addDragon.stunReadyAt = 1.0e9                     // no stun fall for the add (it would vanish under the arena)
     m.ValidateScriptScope()
     m.GetScriptScope().TalonWyvern <- addDragon
-    m.GetScriptScope().TalonThink <- function() { return TalonWyvern.Think() }
+    m.GetScriptScope().TalonThink <- ::TalonDrakeAddThink
     AddThinkToEnt(m, "TalonThink")
 }
 

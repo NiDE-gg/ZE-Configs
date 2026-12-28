@@ -35,6 +35,22 @@
     lastTick = 0.0
 }
 
+// Named think functions (NiDE log audit 13/12/2026). The thinks were anonymous closures, which SCRIPT PERF WARNING
+// reports as "<lambda or free run script>" (24 882 of the 25 084 warnings of the 12/12 play): with a name, a warning
+// says which creature ran long. Declared in this file's scope, then copied to the root table for dragon.nut,
+// drake.nut and drake_stand.nut. The engine calls a think with the entity's scope as `this`, so TalonWyvern is
+// found there, as it was by the closures.
+function TalonWyvernThink() { return TalonWyvern.Think() }
+function TalonGuardianThink() { return TalonWyvern.Think() }
+function TalonDrakeAddThink() { return TalonWyvern.Think() }
+function TalonDrakeBossThink() { return Talon.Drake.Think() }
+function TalonDirectorTick() { return Talon.Director.Tick() }
+::TalonWyvernThink <- TalonWyvernThink
+::TalonGuardianThink <- TalonGuardianThink
+::TalonDrakeAddThink <- TalonDrakeAddThink
+::TalonDrakeBossThink <- TalonDrakeBossThink
+::TalonDirectorTick <- TalonDirectorTick
+
 // The warm-up round (mapper 2026-10-10: Relay_Level1 -> RunScriptCode Talon.Director.Warmup()): the creatures stay
 // "stale" - they fly, patrol and perch as scenery but never attack. This round only (Init clears it).
 ::Talon.Director.warmup <- false
@@ -86,7 +102,7 @@
         wyverns.append(w)
         model.ValidateScriptScope()
         model.GetScriptScope().TalonWyvern <- w
-        model.GetScriptScope().TalonThink <- function() { return TalonWyvern.Think() }
+        model.GetScriptScope().TalonThink <- ::TalonWyvernThink
         AddThinkToEnt(model, "TalonThink")
     }
     FindGaps()
@@ -103,7 +119,7 @@
     foreach (d in Talon.Guardians.dragons) all.append(d)
     Talon.Damage.Install(scriptEnt, all)          // shooter attribution (grudges, overwatch)
     scriptEnt.ValidateScriptScope()
-    scriptEnt.GetScriptScope().TalonDirectorThink <- function() { return Talon.Director.Tick() }
+    scriptEnt.GetScriptScope().TalonDirectorThink <- ::TalonDirectorTick
     AddThinkToEnt(scriptEnt, "TalonDirectorThink")
     Talon.Util.Log("director: " + wyverns.len() + " wyverns in pool, population " + population)
 }

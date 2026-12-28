@@ -15,8 +15,17 @@
 ::Talon.Field.Load <- function(mapName)
 {
     F = null
+    // talon_main.nut runs again at every round start. The VScript VM restarts at every map, so a field already in the
+    // root table was baked for this map: keep it instead of recompiling the 1.3 MB file each round (NiDE log audit
+    // 13/12/2026: one 40-48 ms "main" SCRIPT PERF WARNING per round on ze_wyrmspire_a3).
+    if (("TalonField" in getroottable()) && ("TalonFieldMap" in getroottable()) && ::TalonFieldMap == mapName)
+    {
+        F = TalonField
+        return
+    }
     if ("TalonField" in getroottable()) delete getroottable().TalonField
     try { IncludeScript("talon_v2/maps/" + mapName + "_field.nut") } catch (e) {}
+    ::TalonFieldMap <- mapName
     if (!("TalonField" in getroottable())) { Talon.Util.Log("no clearance field (maps/" + mapName + "_field.nut) - traces only"); return }
     F = TalonField
     Talon.Util.Log(format("clearance field: %d x %d x %d samples every %.0f units", F.nx, F.ny, F.nz, F.cell))

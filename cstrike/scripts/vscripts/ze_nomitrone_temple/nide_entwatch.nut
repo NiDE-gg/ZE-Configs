@@ -1,8 +1,7 @@
-// NiDE entWatch support for ze_nomitrone_temple_010
+// NiDE entWatch support for ze_nomitrone_temple (010 and 011)
 // The Gestalt is a script item (verd/common/items.nut): no button, the script polls the holder's +use.
-// The stripper places the weapon (s1-item-gestalt, hammerid 990001), which the map script uses instead of
-// spawning its own. This file wraps the item's use so every real use also triggers the stripper relay
-// nide_ew_gestalt (hammerid 990002) with the holder as activator, which entWatch tracks for the cooldown.
+// This file wraps the item's use so every real use also triggers the stripper relay nide_ew_gestalt
+// (hammerid 990002) with the holder as activator, which entWatch tracks for the cooldown.
 // Loaded by the stripper's logic_auto 3s into each round, after the map has created the item (0.5s).
 
 ::NideEwGestalt <- function()
