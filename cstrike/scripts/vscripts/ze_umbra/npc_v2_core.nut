@@ -238,6 +238,35 @@ if (!("KNIGHT_V2" in getroottable()))
 if (!("NV2_PREFIXES" in getroottable()))
 	::NV2_PREFIXES <- ["knight_"];
 
+// The engine keeps a reference for good on every Vector object it reads from a TraceLineEx / TraceHull table: with new
+// Vectors in each trace its reference table grows all map long, and each resize (twice the size, twice the time) is a
+// lag spike (#935). So all NPCs reuse these Vectors and only change x, y, z.
+if (!("NV2_TRACE" in getroottable()))
+	::NV2_TRACE <- { t = {}, start = Vector(0, 0, 0), end = Vector(0, 0, 0), hullmin = Vector(0, 0, 0), hullmax = Vector(0, 0, 0) };
+
+::NV2_CopyVec <- function(to, from) { to.x = from.x; to.y = from.y; to.z = from.z; }
+
+// returns the shared table, valid until the next trace only
+::NV2_DoTrace <- function(a, b, ign, mask, mins = null, maxs = null)
+{
+	local T = ::NV2_TRACE;
+	local t = T.t;
+	t.clear();
+	::NV2_CopyVec(T.start, a);
+	::NV2_CopyVec(T.end, b);
+	t.start <- T.start;
+	t.end <- T.end;
+	t.ignore <- ign;
+	t.mask <- mask;
+	if (mins == null) { TraceLineEx(t); return t; }
+	::NV2_CopyVec(T.hullmin, mins);
+	::NV2_CopyVec(T.hullmax, maxs);
+	t.hullmin <- T.hullmin;
+	t.hullmax <- T.hullmax;
+	TraceHull(t);
+	return t;
+}
+
 ::KV2_Humans <- function()
 {
 	local R = ::KNIGHT_V2;
@@ -515,7 +544,7 @@ function IsLOS(target)
 // Trait contre le décor seulement. Le masque n'a pas CONTENTS_MONSTER : joueurs et boîtes des NPC n'arrêtent pas le
 // trait ; restent les hitbox des NPC (func_physbox), qu'on traverse en relançant le trait derrière elles (avant, une
 // hitbox touchée faisait conclure « rien devant » : mur ou sol caché derrière elle jamais vu).
-// Renvoie la table de TraceLineEx, fraction ramenée au trait entier [a, b].
+// Renvoie { fraction, pos, startsolid }, fraction ramenée au trait entier [a, b].
 MASK_GROUND <- 0x400B;      // SOLID | WINDOW | GRATE | MOVEABLE (grilles et vitres comprises)
 MASK_SIGHT  <- 0x40C1;      // SOLID | BLOCKLOS | OPAQUE | MOVEABLE
 function Trace(a, b, mask)
@@ -524,22 +553,20 @@ function Trace(a, b, mask)
 	local from = a, ign = self, t = null;
 	for (local i = 0; i < 14; i++)
 	{
-		t = { start = from, end = b, ignore = ign, mask = mask };
-		TraceLineEx(t);
-		if (t.fraction >= 1.0) { t.pos <- b; return t; }
+		t = ::NV2_DoTrace(from, b, ign, mask);
+		if (t.fraction >= 1.0) return { fraction = t.fraction, pos = b, startsolid = ("startsolid" in t) && t.startsolid };
 		if (!("enthit" in t) || t.enthit == null || !t.enthit.IsValid() || !::NV2_Transparent(t.enthit)) break;
 		// dans ou contre la hitbox d'un NPC : on l'ignore ; deux hitbox qui se chevauchent : on avance aussi de 6 u
 		local hit = from + (b - from) * t.fraction;
 		if (i > 0 && full > 8.0) hit = hit + (b - a) * (6.0 / full);
-		if ((hit - a).Length() >= full) { t.fraction = 1.0; t.pos <- b; return t; }
+		if ((hit - a).Length() >= full) return { fraction = 1.0, pos = b, startsolid = ("startsolid" in t) && t.startsolid };
 		from = hit;
 		ign = t.enthit;
 	}
 	local pos = from + (b - from) * t.fraction;
-	t.pos <- pos;
-	t.fraction = (full > 0.01) ? (pos - a).Length() / full : 1.0;
-	if (t.fraction >= 1.0) t.fraction = 0.9999;
-	return t;
+	local fraction = (full > 0.01) ? (pos - a).Length() / full : 1.0;
+	if (fraction >= 1.0) fraction = 0.9999;
+	return { fraction = fraction, pos = pos, startsolid = ("startsolid" in t) && t.startsolid };
 }
 
 function ClearWorld(a, b) { return Trace(a, b, MASK_GROUND).fraction; }
@@ -881,8 +908,7 @@ function PlaceAt(p)
 // la boîte de collision tient-elle à cet endroit (pas dans le décor) ?
 function FitsAt(p)
 {
-	local t = { start = p, end = p + Vector(0, 0, 1), hullmin = HULL_MINS, hullmax = HULL_MAXS, mask = MASK_GROUND, ignore = self };
-	TraceHull(t);
+	local t = ::NV2_DoTrace(p, p + Vector(0, 0, 1), self, MASK_GROUND, HULL_MINS, HULL_MAXS);
 	return t.fraction >= 1.0 || (("enthit" in t) && t.enthit != null && t.enthit.IsValid() && ::NV2_Transparent(t.enthit));
 }
 

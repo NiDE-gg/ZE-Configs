@@ -15,6 +15,88 @@ if (!("NIDE_SCRIPT_NAME" in getroottable()))
     ::NIDE_SCRIPT_NAME <- "nemesis_nide_script";
 
 // ============================================================================
+// DEFERRED CALLS
+// ============================================================================
+
+// RunScriptCode compiles its string on every call and is always reported as
+// "main" in SCRIPT PERF WARNING. These helpers go through CallScriptFunction on
+// a named function instead (see SCHEDULED CALLS at the end of the file), so a
+// slow call is reported under its own name.
+// CallScriptFunction takes no argument and does not set activator/caller, so
+// they are kept here until the call runs.
+
+::NIDE_deferredCalls <- {};
+
+::NIDE_Defer <- function(name, args, delay, act = null, cal = null)
+{
+    if (!(name in ::NIDE_deferredCalls))
+        ::NIDE_deferredCalls[name] <- [];
+
+    ::NIDE_deferredCalls[name].append({
+        due  = Time() + delay,
+        args = args,
+        act  = act,
+        cal  = cal
+    });
+
+    EntFire(
+        ::NIDE_SCRIPT_NAME,
+        "CallScriptFunction",
+        name + "_Scheduled",
+        delay,
+        null
+    );
+};
+
+::NIDE_RunDeferred <- function(name)
+{
+    if (!(name in ::NIDE_deferredCalls))
+        return;
+
+    local queue = ::NIDE_deferredCalls[name];
+    local best = -1;
+
+    // Earliest call first, oldest first when equal: same order as the I/O queue.
+    foreach (i, call in queue)
+    {
+        if (best < 0 || call.due < queue[best].due)
+            best = i;
+    }
+
+    // An event left from the previous round must not run a call of this one.
+    if (best < 0 || queue[best].due > Time() + 0.001)
+        return;
+
+    local call = queue.remove(best);
+    local args = call.args;
+    local func = getroottable()[name];
+
+    ::activator <- call.act;
+    ::caller <- call.cal;
+
+    switch (args.len())
+    {
+        case 0: func(); break;
+        case 1: func(args[0]); break;
+        case 2: func(args[0], args[1]); break;
+        case 3: func(args[0], args[1], args[2]); break;
+    }
+
+    if ("activator" in getroottable())
+        delete ::activator;
+
+    if ("caller" in getroottable())
+        delete ::caller;
+};
+
+::NIDE_SetEntityVelocity <- function(entity, velocity)
+{
+    if (entity != null && entity.IsValid())
+        entity.SetAbsVelocity(velocity);
+};
+
+
+// ============================================================================
 // TRAP BUTTONS
 // ============================================================================
 
@@ -1203,14 +1285,10 @@ if (!("NIDE_thundergunItemPropIndex" in getroottable()))
         ::NIDE_SOUND_PERK_DRINK
     );
 
-    EntFire(
-        ::NIDE_SCRIPT_NAME,
-        "RunScriptCode",
-        "NIDE_PerkDrink_End(" +
-            playerIndex + "," +
-            token + ");",
-        ::NIDE_PERK_DRINK_DURATION,
-        null
+    ::NIDE_Defer(
+        "NIDE_PerkDrink_End",
+        [playerIndex, token],
+        ::NIDE_PERK_DRINK_DURATION
     );
 
     return true;
@@ -1736,19 +1814,10 @@ if (!("NIDE_thundergunItemPropIndex" in getroottable()))
     // VELOCITY
     // ----------------------------------------------------------------------
 
-    EntFireByHandle(
-        carrier,
-        "RunScriptCode",
-
-        "self.SetAbsVelocity(Vector("
-            + forward.x + ","
-            + forward.y + ","
-            + forward.z + ") * "
-            + ::NIDE_LASER_TP_SPEED + ")",
-
-        0.02,
-        null,
-        null
+    ::NIDE_Defer(
+        "NIDE_SetEntityVelocity",
+        [carrier, forward * ::NIDE_LASER_TP_SPEED],
+        0.02
     );
 
 
@@ -1756,12 +1825,9 @@ if (!("NIDE_thundergunItemPropIndex" in getroottable()))
     // AUTO CLEANUP AFTER 3 SECONDS
     // ----------------------------------------------------------------------
 
-    EntFire(
-        ::NIDE_SCRIPT_NAME,
-        "RunScriptCode",
-        "NIDE_LaserTP_DestroyProjectile("
-            + projectileId
-            + ");",
+    ::NIDE_Defer(
+        "NIDE_LaserTP_DestroyProjectile",
+        [projectileId],
         ::NIDE_LASER_TP_LIFETIME
     );
 
@@ -2413,12 +2479,10 @@ if (!("NIDE_MODE_PROMOTION_TEXTS" in getroottable()))
 
     local token = ::NIDE_modeRoundToken;
 
-    EntFire(
-        ::NIDE_SCRIPT_NAME,
-        "RunScriptCode",
-        "NIDE_Mode_MarkPowerReady(" + token + ");",
-        ::NIDE_MODE_POWER_ACTIVATION_DELAY,
-        null
+    ::NIDE_Defer(
+        "NIDE_Mode_MarkPowerReady",
+        [token],
+        ::NIDE_MODE_POWER_ACTIVATION_DELAY
     );
 };
 
@@ -2599,12 +2663,10 @@ if (!("NIDE_MODE_PROMOTION_TEXTS" in getroottable()))
         }
     }
 
-    EntFire(
-        ::NIDE_SCRIPT_NAME,
-        "RunScriptCode",
-        "NIDE_Mode_PromotionThink(" + token + ");",
-        ::NIDE_MODE_PROMOTION_UPDATE_RATE,
-        null
+    ::NIDE_Defer(
+        "NIDE_Mode_PromotionThink",
+        [token],
+        ::NIDE_MODE_PROMOTION_UPDATE_RATE
     );
 };
 
@@ -2693,16 +2755,10 @@ if (!("NIDE_MODE_PROMOTION_TEXTS" in getroottable()))
 
     if (secondsLeft > 1)
     {
-        EntFire(
-            ::NIDE_SCRIPT_NAME,
-            "RunScriptCode",
-            "NIDE_Mode_HudTick(" +
-                modeId + "," +
-                token + "," +
-                (secondsLeft - 1) +
-                ");",
-            1.0,
-            null
+        ::NIDE_Defer(
+            "NIDE_Mode_HudTick",
+            [modeId, token, secondsLeft - 1],
+            1.0
         );
     }
 };
@@ -3185,14 +3241,10 @@ if (!("NIDE_MODE_PROMOTION_TEXTS" in getroottable()))
     if (reward <= 0)
         return;
 
-    EntFire(
-        ::NIDE_SCRIPT_NAME,
-        "RunScriptCode",
-        "NIDE_Mode_AddMoney(" +
-            params.attacker + "," +
-            reward + ");",
-        0.01,
-        null
+    ::NIDE_Defer(
+        "NIDE_Mode_AddMoney",
+        [params.attacker, reward],
+        0.01
     );
 };
 
@@ -3271,13 +3323,10 @@ if (!("NIDE_MODE_PROMOTION_TEXTS" in getroottable()))
     if (::NIDE_modeCurrent == ::NIDE_MODE_NONE)
         return;
 
-    EntFire(
-        ::NIDE_SCRIPT_NAME,
-        "RunScriptCode",
-        "NIDE_Mode_RefreshPlayer(" + params.userid + "," +
-            ::NIDE_modeRoundToken + ");",
-        0.10,
-        null
+    ::NIDE_Defer(
+        "NIDE_Mode_RefreshPlayer",
+        [params.userid, ::NIDE_modeRoundToken],
+        0.10
     );
 };
 
@@ -3298,13 +3347,10 @@ if (!("NIDE_MODE_PROMOTION_TEXTS" in getroottable()))
     if (::NIDE_modeCurrent == ::NIDE_MODE_NONE)
         return;
 
-    EntFire(
-        ::NIDE_SCRIPT_NAME,
-        "RunScriptCode",
-        "NIDE_Mode_RefreshPlayer(" + userid + "," +
-            ::NIDE_modeRoundToken + ");",
-        0.10,
-        null
+    ::NIDE_Defer(
+        "NIDE_Mode_RefreshPlayer",
+        [userid, ::NIDE_modeRoundToken],
+        0.10
     );
 };
 
@@ -3371,12 +3417,10 @@ if (!("NIDE_MODE_PROMOTION_TEXTS" in getroottable()))
         duration.tointeger() + " SECONDS"
     );
 
-    EntFire(
-        ::NIDE_SCRIPT_NAME,
-        "RunScriptCode",
-        "NIDE_Mode_End(" + modeId + "," + token + ");",
-        duration,
-        null
+    ::NIDE_Defer(
+        "NIDE_Mode_End",
+        [modeId, token],
+        duration
     );
 };
 
@@ -3490,44 +3534,28 @@ if (!("NIDE_MODE_PROMOTION_TEXTS" in getroottable()))
 
     local token = ::NIDE_modeRoundToken;
 
-    EntFire(
-        ::NIDE_SCRIPT_NAME,
-        "RunScriptCode",
-        "NIDE_Mode_Start(" +
-            ::NIDE_MODE_MONEY_BOOST + "," +
-            token + ");",
-        ::NIDE_MODE_FIRST_DELAY,
-        null
+    ::NIDE_Defer(
+        "NIDE_Mode_Start",
+        [::NIDE_MODE_MONEY_BOOST, token],
+        ::NIDE_MODE_FIRST_DELAY
     );
 
-    EntFire(
-        ::NIDE_SCRIPT_NAME,
-        "RunScriptCode",
-        "NIDE_Mode_Start(" +
-            ::NIDE_MODE_ZOMBIE_FURY + "," +
-            token + ");",
-        ::NIDE_MODE_SECOND_DELAY,
-        null
+    ::NIDE_Defer(
+        "NIDE_Mode_Start",
+        [::NIDE_MODE_ZOMBIE_FURY, token],
+        ::NIDE_MODE_SECOND_DELAY
     );
 
-    EntFire(
-        ::NIDE_SCRIPT_NAME,
-        "RunScriptCode",
-        "NIDE_Mode_Start(" +
-            ::NIDE_MODE_LENNY_PAYDAY + "," +
-            token + ");",
-        ::NIDE_MODE_THIRD_DELAY,
-        null
+    ::NIDE_Defer(
+        "NIDE_Mode_Start",
+        [::NIDE_MODE_LENNY_PAYDAY, token],
+        ::NIDE_MODE_THIRD_DELAY
     );
 
-    EntFire(
-        ::NIDE_SCRIPT_NAME,
-        "RunScriptCode",
-        "NIDE_Mode_Start(" +
-            ::NIDE_MODE_ZOMBIE_INVISIBLE + "," +
-            token + ");",
-        ::NIDE_MODE_FOURTH_DELAY,
-        null
+    ::NIDE_Defer(
+        "NIDE_Mode_Start",
+        [::NIDE_MODE_ZOMBIE_INVISIBLE, token],
+        ::NIDE_MODE_FOURTH_DELAY
     );
 };
 
@@ -4167,12 +4195,9 @@ local spawnPos =
 
 
 
-    EntFire(
-        ::NIDE_SCRIPT_NAME,
-        "RunScriptCode",
-        "NIDE_Thundergun_DestroyBlast("
-            + blastId
-            + ");",
+    ::NIDE_Defer(
+        "NIDE_Thundergun_DestroyBlast",
+        [blastId],
         ::NIDE_THUNDERGUN_DURATION
     );
 
@@ -4426,34 +4451,6 @@ local spawnPos =
 
     return true;
 };
-
-::NIDE_freezegunScriptEntity <- self;
-
-::NIDE_Freezegun_QueueScriptCode <- function(code, delay)
-{
-    local scriptEnt =
-        ::NIDE_freezegunScriptEntity;
-
-
-    if (scriptEnt == null || !scriptEnt.IsValid())
-    {
-        return false;
-    }
-
-
-    EntFireByHandle(
-        scriptEnt,
-        "RunScriptCode",
-        code,
-        delay,
-        null,
-        null
-    );
-
-
-    return true;
-};
-
 
 ::NIDE_Freezegun_GetSpeedMod <- function()
 {
@@ -4792,12 +4789,9 @@ for (local i = 0; i < restoreDelays.len(); i++)
 {
     local step = i + 1;
 
-    ::NIDE_Freezegun_QueueScriptCode(
-        "NIDE_Freezegun_RestoreStep("
-            + userid + ","
-            + token + ","
-            + step
-            + ");",
+    ::NIDE_Defer(
+        "NIDE_Freezegun_RestoreStep",
+        [userid, token, step],
         restoreDelays[i]
     );
 }
@@ -4979,12 +4973,9 @@ local ice =
     {
         local step = i + 1;
 
-        ::NIDE_Freezegun_QueueScriptCode(
-            "NIDE_Freezegun_EffectStep("
-                + zombieIndex + ","
-                + token + ","
-                + step
-                + ");",
+        ::NIDE_Defer(
+            "NIDE_Freezegun_EffectStep",
+            [zombieIndex, token, step],
             restoreDelays[i]
         );
     }
@@ -5340,7 +5331,6 @@ local ice =
                 {
                 targetname    = iceName,
                 model         = ::NIDE_FREEZEGUN_ICE_MODEL,
-                modelscale    = ::NIDE_FREEZEGUN_ICE_SCALE,
                 origin        = pos.tostring(),
                 angles        = Vector(0, ang.y, 0).tostring(),
                 solid         = 0,
@@ -5354,6 +5344,13 @@ local ice =
 
         return null;
     }
+    // Scaled after the spawn: with a "modelscale" key, the engine rebuilds the
+    // scaled collision mesh of the model at each spawn (about 10 ms).
+    ice.SetModelScale(
+        ::NIDE_FREEZEGUN_ICE_SCALE,
+        0.0
+    );
+
     ice.SetOrigin(
         pos
     );
@@ -5704,10 +5701,9 @@ local ice =
         zoneId
     );
 
-    ::NIDE_Freezegun_QueueScriptCode(
-        "NIDE_Freezegun_DestroyZone("
-            + zoneId
-            + ");",
+    ::NIDE_Defer(
+        "NIDE_Freezegun_DestroyZone",
+        [zoneId],
         ::NIDE_FREEZEGUN_ZONE_DURATION
     );
 
@@ -5890,12 +5886,9 @@ local ice =
 
     // Une seconde aprÃƒÂ¨s le lancer :
     // le projectile sera remplacÃƒÂ© par le prop_dynamic fixe.
-    EntFire(
-        ::NIDE_SCRIPT_NAME,
-        "RunScriptCode",
-        "NIDE_MonkeyBomb_Arm("
-            + bombId
-            + ");",
+    ::NIDE_Defer(
+        "NIDE_MonkeyBomb_Arm",
+        [bombId],
         ::NIDE_MONKEYBOMB_ARM_DELAY
     );
 
@@ -6152,12 +6145,9 @@ local ice =
     );
 
     // Six secondes actives, donc explosion sept secondes aprÃƒÂ¨s le lancer.
-    EntFire(
-        ::NIDE_SCRIPT_NAME,
-        "RunScriptCode",
-        "NIDE_MonkeyBomb_Explode("
-            + bombId
-            + ");",
+    ::NIDE_Defer(
+        "NIDE_MonkeyBomb_Explode",
+        [bombId],
         ::NIDE_MONKEYBOMB_ACTIVE_DURATION
     );
 
@@ -6248,12 +6238,9 @@ local ice =
 
     data.particle = particle;
 
-    EntFire(
-        ::NIDE_SCRIPT_NAME,
-        "RunScriptCode",
-        "NIDE_MonkeyBomb_Finish("
-            + bombId
-            + ");",
+    ::NIDE_Defer(
+        "NIDE_MonkeyBomb_Finish",
+        [bombId],
         ::NIDE_MONKEYBOMB_PARTICLE_DURATION
     );
 };
@@ -6717,13 +6704,9 @@ local ice =
         nearestZombie;
 
     // La propagation reste rÃƒÂ©glÃƒÂ©e Ãƒ  0.2 seconde.
-    EntFire(
-        ::NIDE_SCRIPT_NAME,
-        "RunScriptCode",
-        "NIDE_Wunderwaffe_ChainHit("
-            + chargeId + ","
-            + stepToken
-            + ");",
+    ::NIDE_Defer(
+        "NIDE_Wunderwaffe_ChainHit",
+        [chargeId, stepToken],
         ::NIDE_WUNDERWAFFE_CHAIN_DELAY
     );
 
@@ -7060,13 +7043,9 @@ local ice =
         Vector(0, 0, 0)
     );
 
-    EntFire(
-        ::NIDE_SCRIPT_NAME,
-        "RunScriptCode",
-        "NIDE_Wunderwaffe_RestoreZombie("
-            + zombieIndex + ","
-            + token
-            + ");",
+    ::NIDE_Defer(
+        "NIDE_Wunderwaffe_RestoreZombie",
+        [zombieIndex, token],
         ::NIDE_WUNDERWAFFE_STUN_DURATION
     );
 
@@ -7138,12 +7117,9 @@ local ice =
     ::NIDE_wunderwaffeTempParticles[particleId] <-
         particle;
 
-    EntFire(
-        ::NIDE_SCRIPT_NAME,
-        "RunScriptCode",
-        "NIDE_Wunderwaffe_DestroyTempParticle("
-            + particleId
-            + ");",
+    ::NIDE_Defer(
+        "NIDE_Wunderwaffe_DestroyTempParticle",
+        [particleId],
         ::NIDE_WUNDERWAFFE_LINK_DURATION
     );
 };
@@ -7642,18 +7618,10 @@ local ice =
         null
     );
 
-    EntFireByHandle(
-        carrier,
-        "RunScriptCode",
-        "self.SetAbsVelocity(Vector("
-            + forward.x + ","
-            + forward.y + ","
-            + forward.z + ") * "
-            + ::NIDE_WUNDERWAFFE_PROJECTILE_SPEED
-            + ")",
-        0.02,
-        null,
-        null
+    ::NIDE_Defer(
+        "NIDE_SetEntityVelocity",
+        [carrier, forward * ::NIDE_WUNDERWAFFE_PROJECTILE_SPEED],
+        0.02
     );
 
     return chargeId;
@@ -8551,16 +8519,10 @@ if (!("NIDE_TMP_PRIMARY_CLASSES" in getroottable()))
     // Le game_player_equip peut prendre quelques ticks.
     if (attemptsRemaining > 0)
     {
-        EntFire(
-            ::NIDE_SCRIPT_NAME,
-            "RunScriptCode",
-            "NIDE_TMP_RegisterAfterGive(" +
-                playerIndex +
-                "," +
-                (attemptsRemaining - 1) +
-                ");",
-            0.05,
-            null
+        ::NIDE_Defer(
+            "NIDE_TMP_RegisterAfterGive",
+            [playerIndex, attemptsRemaining - 1],
+            0.05
         );
     }
 };
@@ -8598,14 +8560,10 @@ EntFireByHandle(
 
 
     // RÃƒÂ©cupÃƒÂ¨re lÃ¢â‚¬â„¢entitÃƒÂ© exacte de la nouvelle TMP.
-    EntFire(
-        ::NIDE_SCRIPT_NAME,
-        "RunScriptCode",
-        "NIDE_TMP_RegisterAfterGive(" +
-            player.entindex() +
-            ",5);",
-        0.10,
-        player
+    ::NIDE_Defer(
+        "NIDE_TMP_RegisterAfterGive",
+        [player.entindex(), 5],
+        0.10
     );
 
 
@@ -8995,16 +8953,10 @@ EntFireByHandle(
 
     if (attemptsRemaining > 0)
     {
-        EntFire(
-            ::NIDE_SCRIPT_NAME,
-            "RunScriptCode",
-            "NIDE_M3_RegisterAfterGive(" +
-                playerIndex +
-                "," +
-                (attemptsRemaining - 1) +
-                ");",
-            0.05,
-            null
+        ::NIDE_Defer(
+            "NIDE_M3_RegisterAfterGive",
+            [playerIndex, attemptsRemaining - 1],
+            0.05
         );
     }
 };
@@ -9048,14 +9000,10 @@ EntFireByHandle(
     );
 
 
-    EntFire(
-        ::NIDE_SCRIPT_NAME,
-        "RunScriptCode",
-        "NIDE_M3_RegisterAfterGive(" +
-            player.entindex() +
-            ",5);",
-        0.10,
-        player
+    ::NIDE_Defer(
+        "NIDE_M3_RegisterAfterGive",
+        [player.entindex(), 5],
+        0.10
     );
 
 
@@ -9261,16 +9209,10 @@ EntFireByHandle(
     );
 
 
-    EntFire(
-        ::NIDE_SCRIPT_NAME,
-        "RunScriptCode",
-        "NIDE_AK_RestoreZombie(" +
-            zombieIndex +
-            "," +
-            token +
-            ");",
-        ::NIDE_AK_EFFECT_DURATION,
-        null
+    ::NIDE_Defer(
+        "NIDE_AK_RestoreZombie",
+        [zombieIndex, token],
+        ::NIDE_AK_EFFECT_DURATION
     );
 };
 
@@ -9616,16 +9558,10 @@ EntFireByHandle(
 
     if (attemptsRemaining > 0)
     {
-        EntFire(
-            ::NIDE_SCRIPT_NAME,
-            "RunScriptCode",
-            "NIDE_AK_RegisterAfterGive(" +
-                playerIndex +
-                "," +
-                (attemptsRemaining - 1) +
-                ");",
-            0.05,
-            null
+        ::NIDE_Defer(
+            "NIDE_AK_RegisterAfterGive",
+            [playerIndex, attemptsRemaining - 1],
+            0.05
         );
     }
 };
@@ -9668,14 +9604,10 @@ EntFireByHandle(
     );
 
 
-    EntFire(
-        ::NIDE_SCRIPT_NAME,
-        "RunScriptCode",
-        "NIDE_AK_RegisterAfterGive(" +
-            player.entindex() +
-            ",5);",
-        0.10,
-        player
+    ::NIDE_Defer(
+        "NIDE_AK_RegisterAfterGive",
+        [player.entindex(), 5],
+        0.10
     );
 
 
@@ -10144,16 +10076,10 @@ EntFireByHandle(
 
     if (attemptsRemaining > 0)
     {
-        EntFire(
-            ::NIDE_SCRIPT_NAME,
-            "RunScriptCode",
-            "NIDE_MP5_RegisterAfterGive(" +
-                playerIndex +
-                "," +
-                (attemptsRemaining - 1) +
-                ");",
-            0.05,
-            null
+        ::NIDE_Defer(
+            "NIDE_MP5_RegisterAfterGive",
+            [playerIndex, attemptsRemaining - 1],
+            0.05
         );
     }
 };
@@ -10195,14 +10121,10 @@ EntFireByHandle(
     );
 
 
-    EntFire(
-        ::NIDE_SCRIPT_NAME,
-        "RunScriptCode",
-        "NIDE_MP5_RegisterAfterGive(" +
-            player.entindex() +
-            ",5);",
-        0.10,
-        player
+    ::NIDE_Defer(
+        "NIDE_MP5_RegisterAfterGive",
+        [player.entindex(), 5],
+        0.10
     );
 
 
@@ -10504,16 +10426,10 @@ EntFireByHandle(
         ::NIDE_DEAGLE_MARK_COOLDOWN;
 
 
-    EntFire(
-        ::NIDE_SCRIPT_NAME,
-        "RunScriptCode",
-        "NIDE_DEAGLE_ExpireMark(" +
-            weaponIndex + "," +
-            zombieIndex + "," +
-            token +
-            ");",
-        ::NIDE_DEAGLE_MARK_DURATION,
-        null
+    ::NIDE_Defer(
+        "NIDE_DEAGLE_ExpireMark",
+        [weaponIndex, zombieIndex, token],
+        ::NIDE_DEAGLE_MARK_DURATION
     );
 };
 
@@ -11454,15 +11370,10 @@ EntFireByHandle(
 
     if (attemptsRemaining > 0)
     {
-        EntFire(
-            ::NIDE_SCRIPT_NAME,
-            "RunScriptCode",
-            "NIDE_DEAGLE_RegisterAfterGive(" +
-                playerIndex + "," +
-                (attemptsRemaining - 1) +
-                ");",
-            0.05,
-            null
+        ::NIDE_Defer(
+            "NIDE_DEAGLE_RegisterAfterGive",
+            [playerIndex, attemptsRemaining - 1],
+            0.05
         );
     }
 };
@@ -11506,14 +11417,10 @@ EntFireByHandle(
     );
 
 
-    EntFire(
-        ::NIDE_SCRIPT_NAME,
-        "RunScriptCode",
-        "NIDE_DEAGLE_RegisterAfterGive(" +
-            player.entindex() +
-            ",5);",
-        0.10,
-        player
+    ::NIDE_Defer(
+        "NIDE_DEAGLE_RegisterAfterGive",
+        [player.entindex(), 5],
+        0.10
     );
 
 
@@ -12436,12 +12343,10 @@ EntFireByHandle(
     if (!::NIDE_DoubleTap_PlayerHasPerk(player))
         return;
 
-    EntFire(
-        ::NIDE_SCRIPT_NAME,
-        "RunScriptCode",
-        "NIDE_DoubleTap_Apply(" + params.userid + ");",
-        0.01,
-        null
+    ::NIDE_Defer(
+        "NIDE_DoubleTap_Apply",
+        [params.userid],
+        0.01
     );
 };
 
@@ -14373,15 +14278,10 @@ EntFireByHandle(
         );
     }
 
-    EntFire(
-        ::NIDE_SCRIPT_NAME,
-        "RunScriptCode",
-        "NIDE_MysteryBox_ClaimPromptThink("
-            + boxId + ","
-            + token +
-        ");",
-        ::NIDE_MYSTERY_BOX_PRESS_E_UPDATE_RATE,
-        null
+    ::NIDE_Defer(
+        "NIDE_MysteryBox_ClaimPromptThink",
+        [boxId, token],
+        ::NIDE_MYSTERY_BOX_PRESS_E_UPDATE_RATE
     );
 };
 
@@ -15155,15 +15055,10 @@ EntFireByHandle(
     );
 
 
-    EntFire(
-        ::NIDE_SCRIPT_NAME,
-        "RunScriptCode",
-        registerFunction +
-            "(" +
-            player.entindex() +
-            ",5);",
-        0.10,
-        player
+    ::NIDE_Defer(
+        registerFunction,
+        [player.entindex(), 5],
+        0.10
     );
 
 
@@ -15311,15 +15206,10 @@ EntFireByHandle(
     );
 
 
-    EntFire(
-        ::NIDE_SCRIPT_NAME,
-        "RunScriptCode",
-        "NIDE_MysteryBox_Ready(" +
-            boxId + "," +
-            data.token +
-            ");",
-        ::NIDE_MYSTERY_BOX_CLOSE_DELAY,
-        null
+    ::NIDE_Defer(
+        "NIDE_MysteryBox_Ready",
+        [boxId, data.token],
+        ::NIDE_MYSTERY_BOX_CLOSE_DELAY
     );
 };
 
@@ -15549,15 +15439,10 @@ EntFireByHandle(
         );
 
 
-        EntFire(
-            ::NIDE_SCRIPT_NAME,
-            "RunScriptCode",
-            "NIDE_MysteryBox_Timeout(" +
-                boxId + "," +
-                token +
-                ");",
-            ::NIDE_MYSTERY_BOX_CLAIM_DURATION,
-            null
+        ::NIDE_Defer(
+            "NIDE_MysteryBox_Timeout",
+            [boxId, token],
+            ::NIDE_MYSTERY_BOX_CLAIM_DURATION
         );
 
 
@@ -15570,16 +15455,10 @@ EntFireByHandle(
         step * 0.008;
 
 
-    EntFire(
-        ::NIDE_SCRIPT_NAME,
-        "RunScriptCode",
-        "NIDE_MysteryBox_RollStep(" +
-            boxId + "," +
-            token + "," +
-            (step + 1) +
-            ");",
-        nextDelay,
-        null
+    ::NIDE_Defer(
+        "NIDE_MysteryBox_RollStep",
+        [boxId, token, step + 1],
+        nextDelay
     );
 };
 
@@ -15888,15 +15767,10 @@ EntFireByHandle(
     );
 
 
-    EntFire(
-        ::NIDE_SCRIPT_NAME,
-        "RunScriptCode",
-        "NIDE_MysteryBox_RollStep(" +
-            boxId + "," +
-            data.token +
-            ",0);",
-        3.0,
-        null
+    ::NIDE_Defer(
+        "NIDE_MysteryBox_RollStep",
+        [boxId, data.token, 0],
+        3.0
     );
 
 
@@ -17292,14 +17166,10 @@ EntFireByHandle(
 
     local token = ::NIDE_startCashRoundToken;
 
-    EntFire(
-        ::NIDE_SCRIPT_NAME,
-        "RunScriptCode",
-        "NIDE_StartCash_ApplyUserID(" +
-            params.userid + "," +
-            token + ");",
-        0.05,
-        null
+    ::NIDE_Defer(
+        "NIDE_StartCash_ApplyUserID",
+        [params.userid, token],
+        0.05
     );
 };
 
@@ -17322,20 +17192,16 @@ EntFireByHandle(
     local token = ::NIDE_startCashRoundToken;
 
     // Petit delai pour laisser le moteur terminer les spawns du round.
-    EntFire(
-        ::NIDE_SCRIPT_NAME,
-        "RunScriptCode",
-        "NIDE_SetRoundStartCash(" + token + ");",
-        0.10,
-        null
+    ::NIDE_Defer(
+        "NIDE_SetRoundStartCash",
+        [token],
+        0.10
     );
 
-    EntFire(
-        ::NIDE_SCRIPT_NAME,
-        "RunScriptCode",
-        "NIDE_StartCash_CloseWindow(" + token + ");",
-        ::NIDE_START_CASH_WINDOW,
-        null
+    ::NIDE_Defer(
+        "NIDE_StartCash_CloseWindow",
+        [token],
+        ::NIDE_START_CASH_WINDOW
     );
 };
 
@@ -17554,14 +17420,10 @@ EntFireByHandle(
         {
             oldData.token = token;
 
-            EntFire(
-                ::NIDE_SCRIPT_NAME,
-                "RunScriptCode",
-                "NIDE_Trap_RestoreSlow(" +
-                    zombieIndex + "," +
-                    token + ");",
-                ::NIDE_TRAP_SLOW_DURATION,
-                null
+            ::NIDE_Defer(
+                "NIDE_Trap_RestoreSlow",
+                [zombieIndex, token],
+                ::NIDE_TRAP_SLOW_DURATION
             );
 
             return;
@@ -17619,14 +17481,10 @@ EntFireByHandle(
         slowedSpeed
     );
 
-    EntFire(
-        ::NIDE_SCRIPT_NAME,
-        "RunScriptCode",
-        "NIDE_Trap_RestoreSlow(" +
-            zombieIndex + "," +
-            token + ");",
-        ::NIDE_TRAP_SLOW_DURATION,
-        null
+    ::NIDE_Defer(
+        "NIDE_Trap_RestoreSlow",
+        [zombieIndex, token],
+        ::NIDE_TRAP_SLOW_DURATION
     );
 };
 
@@ -17924,17 +17782,11 @@ EntFireByHandle(
 // SCHEDULED CALLS
 // ============================================================================
 
-// The loops above schedule themselves with CallScriptFunction on this
-// logic_script instead of RunScriptCode:
-// - RunScriptCode compiles its code string on every call, and these loops run
-//   every 0.02-0.05 s while a player is in a shop or owns a perk;
-// - every RunScriptCode is reported as "main" in SCRIPT PERF WARNING. These
-//   functions are named, so a slow tick shows up under its own name.
-//   (The ::NIDE_* functions are anonymous closures: calling them directly
-//   with CallScriptFunction would be reported as "<lambda or free run script>".)
-// CallScriptFunction looks the name up in this entity's script scope, so they
-// are declared here and not in the root table. The logic_script runs this file
-// again each round, which declares them again in its new scope.
+// CallScriptFunction looks the name up in this entity's script scope, so these
+// functions are declared here and not in the root table. The logic_script runs
+// this file again each round, which declares them again in its new scope.
+// The ::NIDE_* functions are anonymous closures: calling them directly would be
+// reported as "<lambda or free run script>".
 
 function NIDE_Juggernog_Think_Scheduled() { ::NIDE_Juggernog_Think(); }
 function NIDE_SpeedCola_Think_Scheduled() { ::NIDE_SpeedCola_Think(); }
@@ -17944,3 +17796,108 @@ function NIDE_Tombstone_SpawnAll_Scheduled() { ::NIDE_Tombstone_SpawnAll(); }
 function NIDE_MysteryBox_Think_Scheduled() { ::NIDE_MysteryBox_Think(); }
 function NIDE_DEAGLE_Think_Scheduled() { ::NIDE_DEAGLE_Think(); }
 function NIDE_TMP_Think_Scheduled() { ::NIDE_TMP_Think(); }
+
+// Calls queued by NIDE_Defer
+function NIDE_PerkDrink_End_Scheduled() { ::NIDE_RunDeferred("NIDE_PerkDrink_End"); }
+function NIDE_LaserTP_DestroyProjectile_Scheduled() { ::NIDE_RunDeferred("NIDE_LaserTP_DestroyProjectile"); }
+function NIDE_Mode_MarkPowerReady_Scheduled() { ::NIDE_RunDeferred("NIDE_Mode_MarkPowerReady"); }
+function NIDE_Mode_PromotionThink_Scheduled() { ::NIDE_RunDeferred("NIDE_Mode_PromotionThink"); }
+function NIDE_Mode_HudTick_Scheduled() { ::NIDE_RunDeferred("NIDE_Mode_HudTick"); }
+function NIDE_Mode_AddMoney_Scheduled() { ::NIDE_RunDeferred("NIDE_Mode_AddMoney"); }
+function NIDE_Mode_RefreshPlayer_Scheduled() { ::NIDE_RunDeferred("NIDE_Mode_RefreshPlayer"); }
+function NIDE_Mode_End_Scheduled() { ::NIDE_RunDeferred("NIDE_Mode_End"); }
+function NIDE_Mode_Start_Scheduled() { ::NIDE_RunDeferred("NIDE_Mode_Start"); }
+function NIDE_Thundergun_DestroyBlast_Scheduled() { ::NIDE_RunDeferred("NIDE_Thundergun_DestroyBlast"); }
+function NIDE_MonkeyBomb_Arm_Scheduled() { ::NIDE_RunDeferred("NIDE_MonkeyBomb_Arm"); }
+function NIDE_MonkeyBomb_Explode_Scheduled() { ::NIDE_RunDeferred("NIDE_MonkeyBomb_Explode"); }
+function NIDE_MonkeyBomb_Finish_Scheduled() { ::NIDE_RunDeferred("NIDE_MonkeyBomb_Finish"); }
+function NIDE_Wunderwaffe_ChainHit_Scheduled() { ::NIDE_RunDeferred("NIDE_Wunderwaffe_ChainHit"); }
+function NIDE_Wunderwaffe_RestoreZombie_Scheduled() { ::NIDE_RunDeferred("NIDE_Wunderwaffe_RestoreZombie"); }
+function NIDE_Wunderwaffe_DestroyTempParticle_Scheduled() { ::NIDE_RunDeferred("NIDE_Wunderwaffe_DestroyTempParticle"); }
+function NIDE_TMP_RegisterAfterGive_Scheduled() { ::NIDE_RunDeferred("NIDE_TMP_RegisterAfterGive"); }
+function NIDE_M3_RegisterAfterGive_Scheduled() { ::NIDE_RunDeferred("NIDE_M3_RegisterAfterGive"); }
+function NIDE_AK_RestoreZombie_Scheduled() { ::NIDE_RunDeferred("NIDE_AK_RestoreZombie"); }
+function NIDE_AK_RegisterAfterGive_Scheduled() { ::NIDE_RunDeferred("NIDE_AK_RegisterAfterGive"); }
+function NIDE_MP5_RegisterAfterGive_Scheduled() { ::NIDE_RunDeferred("NIDE_MP5_RegisterAfterGive"); }
+function NIDE_DEAGLE_ExpireMark_Scheduled() { ::NIDE_RunDeferred("NIDE_DEAGLE_ExpireMark"); }
+function NIDE_DEAGLE_RegisterAfterGive_Scheduled() { ::NIDE_RunDeferred("NIDE_DEAGLE_RegisterAfterGive"); }
+function NIDE_DoubleTap_Apply_Scheduled() { ::NIDE_RunDeferred("NIDE_DoubleTap_Apply"); }
+function NIDE_MysteryBox_ClaimPromptThink_Scheduled() { ::NIDE_RunDeferred("NIDE_MysteryBox_ClaimPromptThink"); }
+function NIDE_MysteryBox_Ready_Scheduled() { ::NIDE_RunDeferred("NIDE_MysteryBox_Ready"); }
+function NIDE_MysteryBox_Timeout_Scheduled() { ::NIDE_RunDeferred("NIDE_MysteryBox_Timeout"); }
+function NIDE_MysteryBox_RollStep_Scheduled() { ::NIDE_RunDeferred("NIDE_MysteryBox_RollStep"); }
+function NIDE_StartCash_ApplyUserID_Scheduled() { ::NIDE_RunDeferred("NIDE_StartCash_ApplyUserID"); }
+function NIDE_SetRoundStartCash_Scheduled() { ::NIDE_RunDeferred("NIDE_SetRoundStartCash"); }
+function NIDE_StartCash_CloseWindow_Scheduled() { ::NIDE_RunDeferred("NIDE_StartCash_CloseWindow"); }
+function NIDE_Trap_RestoreSlow_Scheduled() { ::NIDE_RunDeferred("NIDE_Trap_RestoreSlow"); }
+function NIDE_Freezegun_RestoreStep_Scheduled() { ::NIDE_RunDeferred("NIDE_Freezegun_RestoreStep"); }
+function NIDE_Freezegun_EffectStep_Scheduled() { ::NIDE_RunDeferred("NIDE_Freezegun_EffectStep"); }
+function NIDE_Freezegun_DestroyZone_Scheduled() { ::NIDE_RunDeferred("NIDE_Freezegun_DestroyZone"); }
+function NIDE_SetEntityVelocity_Scheduled() { ::NIDE_RunDeferred("NIDE_SetEntityVelocity"); }
+
+// Functions called by RunScriptCode outputs (map and spawned triggers): the
+// output only stores activator/caller, the work runs in the named function.
+::NIDE_WrapOutput <- function(name)
+{
+    getroottable()[name + "_Run"] <- getroottable()[name];
+
+    getroottable()[name] <- function(...)
+    {
+        ::NIDE_Defer(
+            name + "_Run",
+            vargv,
+            0.0,
+            "activator" in getroottable() ? ::activator : null,
+            "caller" in getroottable() ? ::caller : null
+        );
+    };
+};
+
+function NIDE_LaserTP_OnTriggerTouch_Run_Scheduled() { ::NIDE_RunDeferred("NIDE_LaserTP_OnTriggerTouch_Run"); }
+function NIDE_Thundergun_OnTriggerTouch_Run_Scheduled() { ::NIDE_RunDeferred("NIDE_Thundergun_OnTriggerTouch_Run"); }
+function NIDE_Freezegun_Touch_Run_Scheduled() { ::NIDE_RunDeferred("NIDE_Freezegun_Touch_Run"); }
+function NIDE_MonkeyBomb_PullTouch_Run_Scheduled() { ::NIDE_RunDeferred("NIDE_MonkeyBomb_PullTouch_Run"); }
+function NIDE_Wunderwaffe_OnDirectTrigger_Run_Scheduled() { ::NIDE_RunDeferred("NIDE_Wunderwaffe_OnDirectTrigger_Run"); }
+function NIDE_Tombstone_Touch_Run_Scheduled() { ::NIDE_RunDeferred("NIDE_Tombstone_Touch_Run"); }
+function NIDE_Juggernog_Enter_Run_Scheduled() { ::NIDE_RunDeferred("NIDE_Juggernog_Enter_Run"); }
+function NIDE_Juggernog_Leave_Run_Scheduled() { ::NIDE_RunDeferred("NIDE_Juggernog_Leave_Run"); }
+function NIDE_SpeedCola_Enter_Run_Scheduled() { ::NIDE_RunDeferred("NIDE_SpeedCola_Enter_Run"); }
+function NIDE_SpeedCola_Leave_Run_Scheduled() { ::NIDE_RunDeferred("NIDE_SpeedCola_Leave_Run"); }
+function NIDE_DoubleTap_Enter_Run_Scheduled() { ::NIDE_RunDeferred("NIDE_DoubleTap_Enter_Run"); }
+function NIDE_DoubleTap_Leave_Run_Scheduled() { ::NIDE_RunDeferred("NIDE_DoubleTap_Leave_Run"); }
+function NIDE_Tombstone_ShopEnter_Run_Scheduled() { ::NIDE_RunDeferred("NIDE_Tombstone_ShopEnter_Run"); }
+function NIDE_Tombstone_ShopLeave_Run_Scheduled() { ::NIDE_RunDeferred("NIDE_Tombstone_ShopLeave_Run"); }
+function NIDE_MysteryBox_Enter_Run_Scheduled() { ::NIDE_RunDeferred("NIDE_MysteryBox_Enter_Run"); }
+function NIDE_MysteryBox_Leave_Run_Scheduled() { ::NIDE_RunDeferred("NIDE_MysteryBox_Leave_Run"); }
+function NIDE_Trap_Touch_Run_Scheduled() { ::NIDE_RunDeferred("NIDE_Trap_Touch_Run"); }
+function NIDE_TrapButton1_Activate_Run_Scheduled() { ::NIDE_RunDeferred("NIDE_TrapButton1_Activate_Run"); }
+function NIDE_TrapButton2_Activate_Run_Scheduled() { ::NIDE_RunDeferred("NIDE_TrapButton2_Activate_Run"); }
+function NIDE_TrapButton3_Activate_Run_Scheduled() { ::NIDE_RunDeferred("NIDE_TrapButton3_Activate_Run"); }
+function NIDE_Mode_PowerPressed_Run_Scheduled() { ::NIDE_RunDeferred("NIDE_Mode_PowerPressed_Run"); }
+
+foreach (name in [
+    "NIDE_LaserTP_OnTriggerTouch",
+    "NIDE_Thundergun_OnTriggerTouch",
+    "NIDE_Freezegun_Touch",
+    "NIDE_MonkeyBomb_PullTouch",
+    "NIDE_Wunderwaffe_OnDirectTrigger",
+    "NIDE_Tombstone_Touch",
+    "NIDE_Juggernog_Enter",
+    "NIDE_Juggernog_Leave",
+    "NIDE_SpeedCola_Enter",
+    "NIDE_SpeedCola_Leave",
+    "NIDE_DoubleTap_Enter",
+    "NIDE_DoubleTap_Leave",
+    "NIDE_Tombstone_ShopEnter",
+    "NIDE_Tombstone_ShopLeave",
+    "NIDE_MysteryBox_Enter",
+    "NIDE_MysteryBox_Leave",
+    "NIDE_Trap_Touch",
+    "NIDE_TrapButton1_Activate",
+    "NIDE_TrapButton2_Activate",
+    "NIDE_TrapButton3_Activate",
+    "NIDE_Mode_PowerPressed"
+])
+{
+    ::NIDE_WrapOutput(name);
+}

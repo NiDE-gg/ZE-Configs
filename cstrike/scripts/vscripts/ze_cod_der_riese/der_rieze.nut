@@ -5109,7 +5109,6 @@ if (!::DR_callbacksRegistered)
                 {
 
                 model         = ::DR_FREEZEGUN_ICE_MODEL,
-                modelscale    = ::DR_FREEZEGUN_ICE_SCALE,
                 origin        = ::DR_KV3(pos),
                 angles        = ::DR_KV3(Vector(0, ang.y, 0)),
                 solid         = 0,
@@ -5123,6 +5122,12 @@ if (!::DR_callbacksRegistered)
 
         return null;
     }
+    // Scaled after the spawn: with a "modelscale" key, the engine rebuilds the
+    // scaled collision mesh of the model at each spawn (about 10 ms).
+    ice.SetModelScale(
+        ::DR_FREEZEGUN_ICE_SCALE,
+        0.0
+    );
     ice.SetOrigin(
         pos
     );
