@@ -172,7 +172,7 @@ function Fireball()
 function FireballRandom()
 {
 	if (OVER) return;
-	local n = RandomInt(5, 8), room = (CAP - EFF - RESERVED) / 3;
+	local n = RandomInt(4, 7), room = (CAP - EFF - RESERVED) / 3;
 	if (n > room) n = room;
 	if (n < 1) return;
 	RESERVED += n * 3;

@@ -72,7 +72,8 @@ function FloorAt(x, y, z, up)
 		if (x > c[0].x && x < c[1].x && y > c[0].y && y < c[1].y && a.z > c[1].z && c[1].z > fz) { fz = c[1].z; t.pos = Vector(x, y, fz); }
 	if (fz < z - DROP_HEIGHT)
 	{
-		local w = ::NV2_DoTrace(a, b, self, MASK_GROUND, Vector(-16, -16, 0), Vector(16, 16, 8));
+		local w = { start = a, end = b, hullmin = Vector(-16, -16, 0), hullmax = Vector(16, 16, 8), mask = MASK_GROUND, ignore = self };
+		TraceHull(w);
 		if (w.fraction > 0.0 && w.fraction < 1.0 && !(("startsolid" in w) && w.startsolid))
 		{
 			local hz = a.z + (b.z - a.z) * w.fraction;

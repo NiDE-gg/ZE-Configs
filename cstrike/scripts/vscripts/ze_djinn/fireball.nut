@@ -3,7 +3,7 @@
 
 START  <- Vector(1732, 9024, -2600);
 FLOOR  <- -3070.0;
-SPEED  <- 850.0;
+SPEED  <- 550.0;
 COUNT  <- 10;   // balls per wave, 3 entities each
 DAMAGE <- 110;
 MISS   <- 300.0;   // spread of the spare balls when fewer CTs than balls

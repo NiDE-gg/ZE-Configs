@@ -1,3 +1,5 @@
+// vermisanguis.nut - Vermisanguis boss
+
 MODEL <- null;
 HITBOX <- null;
 
@@ -19,14 +21,12 @@ NEXT_LOOK_TIME <- 0.0;
 
 CURRENT_ANIM <- "";
 
-
 function SetAnim(anim) {
     if (MODEL == null || !MODEL.IsValid()) return;
     if (CURRENT_ANIM == anim) return;
     CURRENT_ANIM = anim;
     EntFireByHandle(MODEL, "SetAnimation", anim, 0, null, null);
 }
-
 
 function OnPostSpawn() {
     MODEL = self.FirstMoveChild();
@@ -44,7 +44,6 @@ function OnPostSpawn() {
     local delay = 0.05 + RandomFloat(0.0, 0.25);
     EntFireByHandle(self, "RunScriptCode", "testThink()", delay, null, null);
 }
-
 
 function LookForEnemy() {
     local npc_pos = self.GetOrigin();
@@ -84,7 +83,6 @@ function LookForEnemy() {
     SetAnim("idle");
 }
 
-
 function IsLOS(target_handle){
     if (IS_BROKEN || IS_REMOVED) return;
     if (target_handle == null) return;
@@ -100,7 +98,6 @@ function IsLOS(target_handle){
 
     return true;
 }
-
 
 function MoveToEnemy() {
     if (ENEMY == null || MODEL == null || !MODEL.IsValid() || !ENEMY.IsValid()) return;
@@ -154,7 +151,6 @@ function MoveToEnemy() {
     }
 }
 
-
 function testThink() {
     if (IS_BROKEN || IS_REMOVED) return;
 
@@ -174,7 +170,6 @@ function testThink() {
     return nextTick;
 }
 
-
 function Death() {
     IS_BROKEN = true;
     ENEMY = null;
@@ -190,7 +185,6 @@ function Death() {
     EntFireByHandle(self, "RunScriptCode", "KillAll()", 4.0, null, null);
 }
 
-
 function FadeOutModel(alpha_start = 255, alpha_end = 0, duration = 3.3, step_time = 0.05) {
     if (MODEL == null || !MODEL.IsValid()) return;
 
@@ -204,7 +198,6 @@ function FadeOutModel(alpha_start = 255, alpha_end = 0, duration = 3.3, step_tim
         EntFireByHandle(MODEL, "Alpha", alpha.tointeger().tostring(), delay, null, null);
     }
 }
-
 
 function KillAll() {
     if (MODEL != null && MODEL.IsValid()) MODEL.Kill();
