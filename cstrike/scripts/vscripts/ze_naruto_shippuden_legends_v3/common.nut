@@ -1,4 +1,6 @@
 IncludeScript("ze_naruto_shippuden_legends_v3/constants.nut");
+// NiDE: traces reuse the same Vectors, the engine leaks one reference per new Vector (see the file).
+if (!("NIDE_TraceNative" in getroottable())) IncludeScript("shared/trace_reuse.nut", getroottable());
 
 if (!("NarutoGetSoundLevel" in getroottable())) {
     ::NarutoGetSoundLevel <- function(radius = NARUTO_CONST.SOUND_RADIUS_DEFAULT) {

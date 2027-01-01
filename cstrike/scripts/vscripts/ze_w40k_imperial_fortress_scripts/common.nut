@@ -1,5 +1,7 @@
 IncludeScript("ze_w40k_imperial_fortress_scripts/constants.nut");
 IncludeScript("ze_w40k_imperial_fortress_scripts/experience.nut");
+// NiDE: traces reuse the same Vectors, the engine leaks one reference per new Vector (see the file).
+if (!("NIDE_TraceNative" in getroottable())) IncludeScript("shared/trace_reuse.nut", getroottable());
 
 // -----------------------------------------------------------------------
 // CT item armor: holders of the Terminator / Grey Knight (plate) and the

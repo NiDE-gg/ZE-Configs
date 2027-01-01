@@ -1,4 +1,6 @@
 IncludeScript("trace_filter.nut")
+// NiDE: traces reuse the same Vectors, the engine leaks one reference per new Vector (see the file).
+if (!("NIDE_TraceNative" in getroottable())) IncludeScript("shared/trace_reuse.nut", getroottable());
 IncludeScript("ze_nobeta/global_functions.nut")
 // ---------------------------------------
 // Map Specific Functions / Global Variables

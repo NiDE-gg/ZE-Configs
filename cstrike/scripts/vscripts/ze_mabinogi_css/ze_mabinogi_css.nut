@@ -3,6 +3,8 @@
 // Replaces the SourceMod plugin ze_mabinogi_css.smx 1.11 - do not use both together.
 //
 // Based on the CS:GO scripts of the map: addhp.nut and moving_npc.nut by Luffaren, counter_text.nut and show_health.nut by sweetS.
+// NiDE: traces reuse the same Vectors, the engine leaks one reference per new Vector (see the file).
+if (!("NIDE_TraceNative" in getroottable())) IncludeScript("shared/trace_reuse.nut", getroottable());
 
 // ---------------------------------------------------------------- settings
 CREDIT_TEXT      <- "My first port map to CS:S by Fletcher";

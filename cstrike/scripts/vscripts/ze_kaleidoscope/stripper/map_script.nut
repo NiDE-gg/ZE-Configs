@@ -5,6 +5,8 @@
 
 IncludeScript("global_functions.nut", this)
 IncludeScript("trace_filter.nut") // Get from Ficool2's Github
+// NiDE: traces reuse the same Vectors, the engine leaks one reference per new Vector (see the file).
+if (!("NIDE_TraceNative" in getroottable())) IncludeScript("shared/trace_reuse.nut", getroottable());
 IncludeScript("ze_kaleidoscope/player.nut", this)
 IncludeScript("ze_kaleidoscope/player_speed.nut", this)
 IncludeScript("ze_kaleidoscope/events.nut", this)

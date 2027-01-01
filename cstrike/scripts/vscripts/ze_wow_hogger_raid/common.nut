@@ -1,6 +1,8 @@
 // NiDE: NiDE copies under ze_wow_hogger_raid/, not the warcraft/ files packed in the BSP.
 IncludeScript("ze_wow_hogger_raid/constants.nut");
 IncludeScript("ze_wow_hogger_raid/experience.nut");
+// NiDE: traces reuse the same Vectors, the engine leaks one reference per new Vector (see the file).
+if (!("NIDE_TraceNative" in getroottable())) IncludeScript("shared/trace_reuse.nut", getroottable());
 
 // Global flag set around every warcraft-scripted TakeDamage call so the
 // CT armor event listener can skip compensation for ability/NPC damage.

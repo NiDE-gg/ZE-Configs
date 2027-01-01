@@ -1,4 +1,6 @@
 ::MEGAMAN_VERSION <- "v111 (2026-11-09)"
+// NiDE: traces reuse the same Vectors, the engine leaks one reference per new Vector (see the file).
+if (!("NIDE_TraceNative" in getroottable())) IncludeScript("shared/trace_reuse.nut", getroottable());
 if (("IsDedicatedServer" in getroottable()) && IsDedicatedServer()) {
     ::DebugDrawLine   <- function(...) {}
     ::DebugDrawBox    <- function(...) {}
