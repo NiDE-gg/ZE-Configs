@@ -5,12 +5,23 @@ HALF   <- 320.0;   // half size of the base
 GAP    <- 68.0;    // holder to the base
 HEIGHT <- 200.0;   // feet to the block center
 
+// player who carries the item now. Not by player name: a previous holder keeps the same name
+function Holder()
+{
+	foreach (n in ["human_pyramid_button", "human_pyramid_maker", "human_pyramid_eff"])
+	{
+		local e = Entities.FindByName(null, n);
+		local w = (e != null) ? e.GetMoveParent() : null;
+		if (w == null) continue;
+		local o = w.GetOwner();
+		return (o != null) ? o : w;
+	}
+	return null;
+}
+
 function Place(turn)
 {
-	local w = Entities.FindByName(null, "human_pyramid_elite");
-	local o = (w != null) ? w.GetOwner() : null;
-	if (o == null) o = Entities.FindByName(null, "player_human_pyramid");
-	if (o == null) o = w;
+	local o = Holder();
 	if (o == null) return;
 	local yaw = o.IsPlayer() ? o.EyeAngles().y : o.GetAbsAngles().y;
 	local r = yaw * PI / 180.0, dir = Vector(cos(r), sin(r), 0), side = 1.0;
